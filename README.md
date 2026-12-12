@@ -11,7 +11,8 @@ Software-only graduation project that simulates 5G-inspired network slicing and 
 - Strategy comparison and multi-seed experiments (same conditions) with CSV/JSON/Markdown reports.
 
 ## Requirements
-- Python 3.11+ recommended (tested with Python 3.11; 3.14 also ran tests locally with a non-failing Groq/Pydantic warning).
+- Python 3.12 recommended (tested with Python 3.12.10 in the project venv; CI uses Python 3.12).
+- `runtime.txt` is informational (`python-3.12`). For Streamlit Community Cloud, select **Python 3.12** in Advanced settings.
 - See `requirements.txt` for pinned compatible dependencies.
 
 ## Install
