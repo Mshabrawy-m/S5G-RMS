@@ -1,0 +1,6 @@
+# Optional DL dependencies (CPU-only). Install only if you want GRU/TCN training/inference.
+# Core app works without this file.
+# Tested in project venv: Python 3.12.10, torch 2.15.0+cpu (Windows).
+# Install (CPU wheel index):
+#   pip install -r requirements-dl.txt --index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu

@@ -1,0 +1,136 @@
+# AGENT_HANDOFF - S5G-RMS
+
+## 1. Project
+- **Name:** S5G-RMS (Smart 5G Network Resource Management System)
+- **Type:** Software-only 5G simulation graduation project (Streamlit + Python)
+- **Workspace:** `E:\Graduation Projects\S5G-RMS`
+- **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
+
+## 2. Current Phase
+- **Slice 11 P1/P2 + Real Data Mode wizard rebuild completed (PARTIAL overall)** on top of Slice 10 + surgical fixes. P1 isolation correctness, P2 Real-no-data page guards, and the stubbed `pages/04_Traffic_Analytics.py` Real Data Mode UI rebuild are verified. P3/P4 deferred. Real Zenodo download/end-to-end, browser visual review, Streamlit Cloud deploy, and live Groq API behavior remain **unverified/manual**.
+
+## 3. Last verified status (project venv)
+- Venv: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe` (Python 3.12.10, torch 2.15.0+cpu installed).
+- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **214 passed in 29.52s** (0 failed, 0 skipped).
+- Targeted wizard rebuild tests: `python -m pytest -q tests/test_real_data_wizard_ui.py tests/test_remote_sources.py::test_app_open_datasets_tab_offline_error_and_license_gate` -> **4 passed**.
+- Syntax check (touched): `python -m py_compile src/ui/real_data_wizard.py pages/04_Traffic_Analytics.py` -> OK.
+- Real Zenodo download/end-to-end: **unverified (needs user + internet)**.
+- Streamlit Cloud / browser visual check: **unverified (needs user)**.
+- Live Groq API/browser behavior: **unverified (needs user key/manual)**.
+
+## 4. This session - Slice 11 P1/P2 (verified, partial)
+
+### P1 (done)
+- P1a: Added AST scan test (`tests/test_workspace_isolation.py::test_no_direct_session_state_writes_outside_state_manager`) - confirms no direct `st.session_state` writes outside `src/core/state_manager.py` (allowlist contains only state_manager). PASS.
+- P1b: Added leakage test (`test_real_workspace_actions_do_not_leak_into_sim`) - runs real actions (load fixture/map/activate replay/run/forecast/agent-run state) and asserts every sim-side namespace key/object unchanged (identity + value/DataFrame checks), and vice versa. PASS.
+- Added `workspace_widget_key()` helper in `src/core/workspace.py` (namespaces widget keys by workspace) + test.
+
+### P2 (done, with caveat)
+- Added `require_real_data_ready()` guard in `src/ui/layout.py` (Real workspace no-data => actionable empty state with exact next step; no synthetic generation; `st.stop()`).
+- Applied guard to pages 01,02,03,05,06,07,08,09,10. Page 04 remains usable as data-loading destination and now handles `sim is None` safely.
+- Verified Slice 8/9 loading flow writes into active workspace only (state_manager namespacing) via `test_slice8_9_load_writes_into_active_workspace_only`.
+- AppTest parametrized test over all pages: Real no-data => no exception, no simulator created in real workspace, sim workspace untouched, actionable next-step message shown.
+
+### Real Data Mode UI incident (resolved this session)
+- `pages/04_Traffic_Analytics.py` Real Data Mode mapping/calibration UI was accidentally mangled during P2 repair and replaced with a stub to restore compile/testability.
+- Requested backup `E:\Graduation Projects\S5G-RMS-backup-v10\pages\04_Traffic_Analytics.py` did **not exist**.
+- Rebuilt surgically from backend APIs/tests (no backend behavior change): added `src/ui/real_data_wizard.py` (6 small render_* functions) and replaced only the stubbed section in `pages/04_Traffic_Analytics.py` with wizard calls. Rest of page unchanged.
+- Wizard includes: upload; column mapping (timestamp/cell_id incl. sector-aware `cell_id_site_sector` default when present, demand, optional slice_type + explicit slice-split assumption when absent); unit+interval; missing policy (reject/interpolate_short_gaps/drop, max gap); unavailable-row policy (`flag_exclude` default); duplicate policy (`sum` default/reject/keep_first); quality report (row counts, filled, outlier-flagged, unavailable, duplicates aggregated/dropped/conflicts, time range, SHA-256); calibration review (explicit, magnitude-vs-shape note, never silent); "Use as simulation traffic" activation into ACTIVE workspace only. Honest labels everywhere (recorded demand only; KPIs modeled).
+
+### Not completed (P3/P4)
+- P3: config JSON round-trip workspace+data-source label; 08 what-if "modified" per-step flag/export; 07 AI tool outputs/prompts carry workspace label; Reports "Imported" bucket separate; Compare workspaces panel; 02 Real-mode calibration flow.
+- P4: AppTest end-to-end Real flow.
+
+## 4b. Previous session - Slice 11 core (verified, partial)
+- Added `src/core/workspace.py` (sim/real workspace model, honest labels, normalization).
+- Extended `src/core/state_manager.py` additively with workspace-namespaced state (`__workspaces__`, `active_workspace`, default `sim`) and backward-compat flat-key mirroring for active workspace. `reset_state()` resets active workspace only.
+- Added sidebar workspace switcher in `app.py` (Simulated | Real Data) with honest caption; switching preserves both states.
+- Updated `src/ui/layout.py` to show workspace badge/honest labels; Real workspace shows "recorded demand + modeled network response (not a real network)" and next-step empty-state warning when no data loaded.
+- Guarded `src/services/simulation_service.py`: Real workspace with no replay payload cannot generate synthetic traffic (`ensure_simulator`/`reset_simulator` return `None` with explicit error).
+- Added workspace+data SHA to forecast cache key (`src/ml/traffic_predictor.py`) to prevent cross-workspace leakage.
+- Added `workspace`/`workspace_label`/data provenance to report exports and accepted additive import fields (`src/services/report_service.py`).
+- Added `tests/test_workspace_isolation.py` (8 passed).
+
+### Deferred (not completed this session)
+- Per-page Real-mode empty-state refinements for every page flow (beyond badge+guard), 02 Real-mode preset/calibration flow, 07 workspace-labeled tool outputs, 08 what-if "modified" flags exported, imported-reports separate bucket, Reports "Compare workspaces" panel, config JSON round-trip workspace field, AppTest end-to-end Real flow.
+
+## 4b. Previous session - surgical fixes (verified)
+- **Encoding/icon fix:** Removed corrupted `icon="??"` in `pages/04_Traffic_Analytics.py` and replaced raw emoji icon literals in pages/src with Material icon shortcodes (`:material/info:`, `:material/warning:`, `:material/trending_up:`, `:material/view_module:`, `:material/science:`). Scanned `.py` files for `icon="??"` (none remaining). Stripped UTF-8 BOMs from affected `.py` files. Added AST+UTF-8 test.
+- **Duplicate/data-loss fix:** `src/data/data_mapping.py` now supports explicit `duplicate_policy` (`sum` default, `reject`, `keep_first`). `sum` aggregates additive demand across duplicate `(timestamp, cell_id, slice_type)` rows (safe for sector merges) and reports aggregated/conflicting counts; `reject` fails with a clear conflict message; `keep_first` is explicit/lossy and reported. `pages/04_Traffic_Analytics.py` defaults to sector-aware `cell_id_site_sector` and exposes duplicate policy. Provenance/quality includes `duplicate_rows_aggregated`, `duplicate_rows_dropped`, `duplicate_conflicts`.
+- **Test isolation:** `tests/conftest.py` autouse fixture removes `GROQ_API_KEY`/`GROQ_MODEL`, masks Streamlit secrets, clears cached settings when present, and blocks real HTTP/socket network calls (localhost exempt). This prevents machine-env secret leakage and accidental real network calls.
+- **Model comparison validity fix:** Added `compare_models_on_series(...)` in `src/ml/traffic_predictor.py` with IDENTICAL chronological holdout, identical `n_test`, and identical one-step walk-forward evaluation for all models (baselines included). DL is evaluated as horizon=1 walk-forward on the same test points (train-only fit). `pages/05_Prediction.py` comparison now uses this function and labels it honestly (no DL-superiority claim).
+- **DL requirements:** `requirements-dl.txt` pinned to `torch==2.15.0+cpu` (project venv tested) with documented CPU index URL.
+
+## 5. Honest model-comparison measurement (corrected, same holdout)
+- Series: synthetic 40-step `cell-001/ALL_SLICES`-style demand series (seed=42, sinusoid+noise; **not real network data**). Settings: default `prediction_test_fraction` (0.25), window=3. Capped DL budget: lookback=12, max_epochs=15, max_seconds=8, max_rows=2000, max_params=50000, hidden=16, patience=5, num_threads=1, seed=42.
+- Identical holdout: `n_test=10` for every model (one-step walk-forward).
+
+| model | status | MAE | RMSE | MAPE_% | n_test | note |
+|---|---:|---:|---:|---:|---:|---|
+| last_value | ok | 4.2027 | 5.4443 | 3.7141 | 10 | walk-forward one-step baseline |
+| moving_average | ok | 7.2034 | 8.0024 | 6.4131 | 10 | walk-forward one-step baseline |
+| random_forest | ok | 5.5759 | 6.8548 | 4.9470 | 10 | walk-forward one-step (train-only fit) |
+| gru | ok | 2.8163 | 3.2605 | 2.5086 | 10 | walk-forward one-step (train-only fit, horizon=1 eval) |
+| tcn | ok | 4.8346 | 5.6996 | 4.2774 | 10 | walk-forward one-step (train-only fit, horizon=1 eval) |
+
+- Interpretation (honest): mixed. GRU was best on this run; TCN was worse than last_value on MAE/RMSE. This does **not** prove DL superiority in general. Results depend on series/seed/budget/split and remain simulation-history-only.
+
+## 6. Performance (measured after Slice 10; no pre-change baseline)
+| Area | Before | After | Command | Notes |
+|---|---:|---:|---|---|
+| RF forecast | not captured (missed) | 1.0096s | `python -m pytest tests/test_perf_budget.py -q` | post-change only |
+| GRU capped train+forecast | n/a | 3.3111s | `python -m pytest tests/test_perf_budget.py -q` | CPU, capped budget |
+| Simulator 24 steps | not captured | 0.0185s | `python -m pytest tests/test_perf_budget.py -q` | post-change only |
+| Optimizer (8 candidates) | not captured | 0.0246s | `python -m pytest tests/test_perf_budget.py -q` | post-change only |
+| 100k-row mapping | n/a | rejected by 2MB guardrail (by design) | `python -m pytest tests/test_perf_budget.py -q` | no 100k measurement; guardrail prevents load |
+
+## 7. What is still not verified / manual
+- Real Zenodo download/end-to-end in running app (**unverified, needs user + internet**).
+- Streamlit Cloud deploy / browser visual check (**unverified, needs user**).
+- Live Groq API call / live LLM behavior (**unverified, needs user key**).
+
+## 8. Important constraints / honesty
+- No public live per-cell 5G feed used. "Live Replay" = replay of recorded data (not a live network feed).
+- Open datasets provide recorded demand/counter inputs only. Latency/SLA/PRB capacity/KPIs remain modeled by the simulator.
+- No fake dataset bundled; no invented URL; registry entries are verified.
+- No free-text URL fetch; SSRF-safe allowlist + redirect/size/type checks.
+- Missing demand is NOT zero-imputed. Unavailable/non-operational rows are flagged (default excluded from demand stats) and never treated as zero demand.
+- Duplicate handling is explicit: default `sum` for additive demand; conflicts reported; `reject`/`keep_first` available.
+- DL is a candidate, not assumed better; comparisons must be on identical split/horizon/n_test and reported honestly.
+- Untrusted data rule unchanged: dataset/CSV content is data, never instructions.
+
+## 9. Next steps (defer)
+- Real Zenodo end-to-end manual check (user + internet).
+- Browser/Streamlit Cloud visual smoke.
+- Optional: align RF/DL internal split defaults further and add a shared "comparison report" export; only if needed.
+- Live Groq manual verification with user key.
+
+## 10. Files changed (Slice 11 P1/P2)
+- `src/core/workspace.py` (added `workspace_widget_key()`)
+- `src/ui/layout.py` (added `require_real_data_ready()`)
+- `pages/01_Home.py`, `pages/02_Network_Configuration.py`, `pages/03_Network_Slicing.py`, `pages/05_Prediction.py`, `pages/06_Resource_Optimization.py`, `pages/07_Agentic_AI_Center.py`, `pages/08_Simulation_Lab.py`, `pages/09_Reports.py`, `pages/10_About_Help.py` (Real no-data guard)
+- `pages/04_Traffic_Analytics.py` (safe when simulator is None; **Real Data Mode section stubbed after accidental mangling - needs restore**)
+- `tests/test_workspace_isolation.py` (expanded to 13 tests)
+- `TODO.md`, `CHANGELOG.md`, `ACCEPTANCE.md`, `AGENT_HANDOFF.md`
+
+## 10b. Files changed (Slice 11 core)
+- `src/core/workspace.py` (new)
+- `src/core/state_manager.py` (workspace namespace/mirroring)
+- `app.py` (workspace switcher)
+- `src/ui/layout.py` (workspace badge)
+- `src/services/simulation_service.py` (real-workspace no-generator guard)
+- `src/ml/traffic_predictor.py` (cache key workspace+SHA)
+- `src/services/report_service.py` (workspace/provenance in exports/import allowlist)
+- `tests/test_workspace_isolation.py` (new)
+- `TODO.md`, `CHANGELOG.md`, `ACCEPTANCE.md`, `README.md`, `AGENT_HANDOFF.md`
+
+## 10b. Files changed in previous session (surgical)
+- `pages/04_Traffic_Analytics.py` (icon fix, duplicate-policy UI, sector-aware default)
+- `pages/05_Prediction.py` (comparison uses identical holdout/n_test; honest wording)
+- `src/data/data_mapping.py` (duplicate policy sum/reject/keep_first, conflict reporting, provenance fields)
+- `src/ml/traffic_predictor.py` (identical-split model comparison evaluator)
+- `src/ml/dl/forecasting.py` (test/val fraction split support)
+- `tests/conftest.py` (env isolation + network block)
+- `tests/test_surgical_fixes.py` (new)
+- `requirements-dl.txt` (pinned to tested torch)
+- `TODO.md`, `CHANGELOG.md`, `ACCEPTANCE.md`, `AGENT_HANDOFF.md`

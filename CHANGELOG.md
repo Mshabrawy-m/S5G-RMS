@@ -1,0 +1,382 @@
+# Changelog
+
+## 2026-12-12 - Real Data Mode wizard rebuild (verified, no P3/P4)
+
+### Added
+- `src/ui/real_data_wizard.py`: rebuilt Real Data Mode wizard (6 small functions: `render_upload`, `render_mapping`, `render_cleaning_policies`, `render_quality_report`, `render_calibration`, `render_activate`). Workspace-aware (`state_manager` + `workspace_widget_key()`); Material icons only.
+- `tests/test_real_data_wizard_ui.py`: regression tests (6 render_* guard, page-not-stubbed guard, end-to-end synthetic CSV with gap+outlier+duplicate -> map -> policies -> quality counts -> calibrate -> activate -> `real_data_loaded` True in ACTIVE workspace only; sim workspace untouched).
+
+### Changed
+- `pages/04_Traffic_Analytics.py`: replaced only the stubbed Real Data Mode section with wizard calls (rest of page unchanged). Open-datasets/manual upload tabs preserved.
+
+### Verified
+- Targeted: `pytest -q tests/test_real_data_wizard_ui.py tests/test_remote_sources.py::test_app_open_datasets_tab_offline_error_and_license_gate` (pass during development).
+- Full suite (project venv): `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **214 passed, 0 failed, 0 skipped** (29.52s).
+
+### Incident (recorded honestly)
+- `pages/04_Traffic_Analytics.py` Real Data Mode UI was mangled during a P2 repair and had been left as a stub. Requested backup `E:\Graduation Projects\S5G-RMS-backup-v10\pages\04_Traffic_Analytics.py` did **not exist**. Wizard rebuilt from existing backend APIs/tests; no backend behavior changed. P3/P4 not started.
+
+## 2026-12-12 - Slice 11 P1/P2 isolation + Real-no-data guards (verified)
+
+### Added
+- `src/ui/layout.py`: `require_real_data_ready()` guard (actionable Real-no-data empty state; no synthetic generation).
+- `src/core/workspace.py`: `workspace_widget_key()` helper for workspace-namespaced widget keys.
+- `tests/test_workspace_isolation.py`: expanded to 13 tests (AST scan, leakage both directions, widget-key namespacing, Slice 8/9 load-to-active-workspace, AppTest all-pages Real-no-data guard).
+
+### Changed
+- Pages 01,02,03,05,06,07,08,09,10: Real workspace no-data shows actionable next step and stops (no exception, no generated traffic).
+- Page 04: handles missing simulator safely (no crash) so data-loading destination remains usable.
+
+### Known issue
+- (resolved by wizard rebuild above) Real Data Mode mapping/calibration UI was stubbed after P2 refactor; rebuilt from backend/tests (no backup).
+
+## 2026-12-11 - Slice 11 two workspaces (core, partial, verified)
+
+### Added
+- `src/core/workspace.py`: workspace model (`sim`/`real`), honest labels, normalization.
+- `app.py`: sidebar workspace switcher (Simulated | Real Data) with honest caption; switching preserves state.
+- `tests/test_workspace_isolation.py`: 8 tests (isolation/default/switching/no-generator/cache-key/export metadata).
+
+### Changed (additive)
+- `src/core/state_manager.py`: workspace-namespaced state (`__workspaces__`, `active_workspace`, default `sim`) with backward-compat flat-key mirror; `reset_state()` resets active workspace only.
+- `src/ui/layout.py`: workspace badge/honest labels; Real workspace shows recorded-demand/not-real-network note and next-step empty-state warning when no data loaded.
+- `src/services/simulation_service.py`: Real workspace blocks synthetic generator when no replay payload loaded (`ensure_simulator`/`reset_simulator` return `None`, explicit error). Sim unchanged.
+- `src/ml/traffic_predictor.py`: forecast cache key includes workspace + data SHA.
+- `src/services/report_service.py`: exports include `workspace`, `workspace_label`, data provenance; import accepts additive workspace fields.
+
+### Not completed (deferred)
+- Per-page Real-mode empty-state refinements, 02 Real-mode preset/calibration flow, 07 workspace-labeled tool outputs, 08 what-if modified flags exported, imported-reports bucket, Reports compare-workspaces panel, config JSON round-trip workspace field, AppTest end-to-end Real flow.
+
+## 2026-12-11 - Surgical fixes (post-Slice-10, verified project venv)
+
+### Fixed
+- `pages/04_Traffic_Analytics.py`: removed corrupted `icon="??"` literals causing `StreamlitAPIException`; replaced with Material icon shortcodes. Replaced raw emoji icon literals across pages/src with Material icon shortcodes. Stripped UTF-8 BOMs from affected `.py` files.
+- `src/data/data_mapping.py`: fixed duplicate/data-loss risk for real open-dataset mappings. Added explicit `duplicate_policy` (`sum` default, `reject`, `keep_first`), additive sum aggregation for duplicate timestamp/cell/slice rows (sector-merge safe), conflict counting/reporting, and provenance/quality fields (`duplicate_rows_aggregated`, `duplicate_rows_dropped`, `duplicate_conflicts`). Duplicate-policy validation added.
+- `pages/04_Traffic_Analytics.py`: Real Data Mode now defaults to sector-aware `cell_id_site_sector` and exposes duplicate policy selector.
+- `src/ml/traffic_predictor.py`: added `compare_models_on_series(...)` for IDENTICAL chronological holdout, identical `n_test`, and identical one-step walk-forward evaluation across baselines/tree/DL (no split/n_test mismatch).
+- `pages/05_Prediction.py`: model comparison uses identical holdout/n_test and honest wording (no DL-superiority claim).
+- `src/ml/dl/forecasting.py`: chronological split supports explicit `test_fraction`/`val_fraction` (used by comparison path; default preserved).
+
+### Tests / env
+- `tests/conftest.py`: autouse isolation removes `GROQ_API_KEY`/`GROQ_MODEL`, masks Streamlit secrets, clears cached settings when present, blocks real HTTP/socket network calls (localhost exempt).
+- `tests/test_surgical_fixes.py`: added UTF-8/invalid-icon AST scan, real-column duplicate-policy tests (sum aggregate, reject conflicts, keep_first reported, sector-aware no-merge), and network-guard proof.
+- Re-ran previously failing Groq tests in project venv: 4 passed.
+- Full project-venv suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **198 passed in 25.95s** (0 failed, 0 skipped). DL tests executed (torch 2.15.0+cpu installed).
+
+### Dependencies
+- `requirements-dl.txt`: pinned to tested `torch==2.15.0+cpu`; documented `--index-url https://download.pytorch.org/whl/cpu`.
+
+### Honest comparison note (corrected)
+- Synthetic 40-step series (seed=42, not real network data), same holdout `n_test=10` for all models: last_value MAE/RMSE=4.2027/5.4443, moving_average=7.2034/8.0024, random_forest=5.5759/6.8548, GRU=2.8163/3.2605, TCN=4.8346/5.6996. Mixed result; no DL-superiority claim.
+
+## 2026-12-08 - Row-level data provenance (Slice 8 hardening)
+
+### Added
+- `src/data/data_mapping.py`: row-level provenance flags after resampling/missing handling — `is_filled` (exact interpolated rows) and `is_outlier_flagged` (robust z-score flagged rows) carried in mapped dataframe; `demand_mbps_filled_flag` kept as backward-compat alias. Provenance includes `row_level_flags` counts/note. Flagged values are never removed or altered silently.
+- `src/simulation/data_replay.py`: `demand_flags()` exposes per-step provenance (`is_filled`, `is_outlier_flagged`) for replayed mapped rows.
+- `src/simulation/models.py`: additive `Observation.is_filled` / `Observation.is_outlier_flagged` defaults (synthetic mode unchanged).
+- `src/simulation/simulator.py`: records replay provenance flags into observations/history.
+- `pages/04_Traffic_Analytics.py`: Traffic-over-time chart shows row-level provenance markers (diamond `filled`, X `outlier`) with legend text + caption (not color only).
+- `src/services/report_service.py`: JSON export includes `history_provenance` with per-step flags and filled/outlier counts; Markdown report includes row-level provenance flag counts; import accepts `history_provenance` (additive).
+- `tests/test_real_data_mode.py`: +5 tests (known gap -> exactly interpolated rows flagged; outlier exact-row flagged/not removed; flags survive resample+replay history; JSON export contains per-step flags/counts and Markdown counts; hostile CSV still sanitized with flag columns present).
+
+### Verified
+- `python -m pytest tests/test_real_data_mode.py -q` -> 20 passed.
+- `python -m pytest -q` -> 168 passed (previous verified baseline 163).
+
+
+## 2026-12-07 — Slice 8 Real Data Mode (user-provided demand, modeled KPIs)
+
+### Added
+- `src/data/data_mapping.py`: deterministic CSV mapping/validation for user-provided demand data (timestamp/cell_id/demand + optional slice_type), explicit unit conversion, timezone handling, resampling, missing-data policies (reject/interpolate_short_gaps/drop) with counted/flagged handling, robust z-score outlier flagging (no silent removal), hostile/formula-cell sanitization, explicit slice-split assumption labeling, SHA-256 provenance, capacity calibration suggestion (explicit/user-confirmed assumption).
+- `src/simulation/data_replay.py`: deterministic replay traffic source with same `demand(cell_idx,slice_idx,t)` interface; supports events on top; explicit shorter-than-steps stop/loop and missing-value policy.
+- `tests/test_real_data_mode.py` (15 tests): mapping/conversion/timezone/resample/missing/outliers/split labeling, replay determinism+events+shorter-than-steps, calibration math, provenance/SHA-256 in exports, limits, hostile CSV sanitization/rejection, prompt-injection string safety, chronological backtest no-leakage on real-format series, AppTest end-to-end.
+
+### Changed (additive)
+- `src/simulation/simulator.py`: optional `traffic_source` arg (default synthetic generator unchanged).
+- `src/simulation/models.py`: optional `data_source`/`data_source_label` fields on `SimConfig` (defaults unchanged).
+- `src/services/simulation_service.py`: real-data replay activation/reset/session provenance (`activate_user_data_mode`, `get_data_source_info`).
+- `src/services/report_service.py`: optional `extra_metadata` and `reproducibility.data_provenance` in exports; Markdown includes provenance when present; import accepts `extra_metadata`.
+- `src/core/validators.py` / `src/config/config_io.py`: strict schema accepts optional `data_source`/`data_source_label` for round-trip; unknown keys still rejected.
+- `pages/04_Traffic_Analytics.py`: Real Data Mode wizard (upload/map/validate/calibrate/use-as-simulation) with honesty labels.
+- `src/ui/layout.py` + pages 01/03/05/06/07/08/09: visible data-source badge (simulated vs user-provided demand; KPIs modeled).
+- `README.md`, `TODO.md`, `ACCEPTANCE.md`, `AGENT_HANDOFF.md` updated.
+
+### Honesty / limits
+- User-provided data supplies DEMAND only. Latency/SLA/PRB capacity/KPIs remain simulated/modeled (`C=x*eta`). No real network measurement/control claims.
+- No real dataset bundled. Tests use synthetic fixtures only.
+- Uploaded data session-only; no raw rows/secrets sent to LLM.
+
+### Verified
+- `tests/test_real_data_mode.py`: 15 passed.
+- Full `python -m pytest -q`: 163 passed (baseline 148 + 15 new).
+## [Unreleased]
+
+### 2026-12-07 — Fresh-venv forecast timeout fix (reproducible) + requirements pin
+**Root cause (profiled in fresh py -3.12 venv):** loose `requirements.txt` ranges resolved to pandas 2.3.3 / numpy 2.5.5 / scikit-learn 1.9.1 / scipy 1.18.1 / streamlit 1.68.0 / plotly 6.9.0 (vs main env pandas 3.1.1 / numpy 2.4.3 / sklearn 1.9.0 / scipy 1.17.1 / streamlit 1.67.0 / plotly 7.1.0). In that env the default RF forecast (C01 aggregate, 20 steps, horizon=5) showed cold sklearn first-call overhead: `StandardScaler.fit_transform` ~3.06s + `RandomForestRegressor.fit` ~0.92s (first call) on a 15x10 matrix (subsequent call ~0.28s total). Full fresh-venv suite ran 290.69s and `tests/test_app_interactions.py::test_prediction_page_smoke_and_forecast_interaction` hit the 60s AppTest timeout; the same test passed alone (2.96s) but was reproducibly slow/failing in full-suite context.
+
+**Fix (no AppTest timeout change, no skip, deterministic/no-leakage preserved):**
+- `src/ml/traffic_predictor.py`: reduced RF `n_estimators` 200->100 (deterministic, same API/output shape), HistGB `max_iter` 200->100; added bounded deterministic in-process forecast cache keyed by hashable inputs (target/horizon/model/window/settings + rounded series values/steps). No behavior change for same inputs.
+- `tests/test_prediction.py`: added `test_default_forecast_time_budget` (default RF aggregate forecast, 20-step history, horizon=5; asserts <15s and valid result) as regression guard outside AppTest.
+- `requirements.txt`: pinned exact tested versions (main env): `streamlit==1.67.0 pandas==3.1.1 numpy==2.4.3 plotly==7.1.0 scipy==1.17.1 scikit-learn==1.9.0 groq==1.7.0 pytest==9.1.1` (Python 3.11 runtime.txt compatible).
+
+**Tests (verified):**
+- Fresh venv (py -3.12, pinned requirements): `.\.venv-check\Scripts\python.exe -m pytest -q` → **148 passed in 122.84s (0:02:02)** (includes new guard test; includes previously failing prediction AppTest interaction). Venv deleted after.
+- Main env (hermes venv, Python 3.11, packages pandas 3.1.1/numpy 2.4.3/sklearn 1.9.0/scipy 1.17.1/streamlit 1.67.0): `python -m pytest -q` could **not** be re-run after this code change because `C:\Users\USER\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe` is blocked by Windows Application Control policy in this shell (blocked on direct invocation). Last verified main-env run before this change in-session was **147 passed in 25.89s**; change is additive/deterministic and fresh-venv pinned-version suite passes.
+
+
+### 2026-12-07 — Slice 7 (UX polish, deployment hardening, acceptance)
+**Summary:** Final local hardening/documentation/acceptance pass. No working module rewrites.
+
+**Added/changed:**
+- `src/ui/help_text.py`: contextual help/glossary/assumptions/limitations.
+- `pages/10_About_Help.py`: expanded (how it works, reproducibility, glossary, assumptions, limitations, Groq safety).
+- `README.md`: final install/run/test/structure/secrets-names/deploy/troubleshooting.
+- `.streamlit/secrets.toml.example`: secrets names only (no real values).
+- `requirements.txt`: pinned compatible ranges; `runtime.txt` added (`python-3.11`).
+- `ACCEPTANCE.md`: requirement->status->evidence audit (Verified/Partial/Missing).
+- `tests/test_acceptance_flow.py`: §15.3 end-to-end deterministic flow (no Groq) + all 10 pages AppTest load.
+
+**Security/guardrails checks (verified):**
+- No real hardcoded Groq key found in source/docs (only placeholder in blueprint, pattern checks in code/tests, local gitignored secrets.toml).
+- `.gitignore` covers `.streamlit/secrets.toml`, venvs, caches.
+- Guardrails present: MAX_CELLS/MAX_STEPS/CSV size+rows/forecast horizon/LLM call caps/multi-seed cap.
+- Measured typical local run: sim24=0.02s, forecast=1.01s, comparison=0.09s, report=0.41s, total=1.53s.
+
+**Tests:**
+- `python -m pytest tests/test_acceptance_flow.py -q` → **11 passed in 6.52s**
+- `python -m pytest -q` → **147 passed** (final)
+
+**Remaining manual (unverified):** live Groq with real key/model, browser click-through, Streamlit Community Cloud deploy.
+
+
+### 2026-12-07 — Slice 6 (Simulation Lab + Reports)
+**Summary:** Extended Simulation Lab additively and added real deterministic reports/exports from stored simulation results.
+
+**What already existed (Slice 1, preserved):** `pages/08_Simulation_Lab.py` already had scenario selector, start/run/pause/step/reset (with confirmation), traffic event on initialize, KPI trends, and event log. These were kept.
+
+**Added/changed:**
+- `pages/08_Simulation_Lab.py` (extended): event presets (traffic spike/hotspot/slice overload), same-conditions strategy comparison (Static/Equal/Rule-Based/Optimized/Predictive when available) using real simulator/optimizer, multi-seed experiment (capped) with per-seed and aggregate mean/std/min/max KPIs; no-benefit/worse cases reported explicitly.
+- `src/services/experiment_service.py` (new, deterministic/no Streamlit): strategy comparison on identical config/seed/initial allocations; multi-seed runs + aggregation; reproducibility metadata (config snapshot, seeds, assumptions, limitations).
+- `pages/09_Reports.py` (real): builds reports from real stored results only (history/KPIs/alerts/forecast/optimization/comparison/multi-seed/agent runs). Section selector; CSV/JSON/Markdown exports via `st.download_button`; strict JSON import (schema version, unknown-key rejection, size limit, malformed rejection, no pickle); imported reports labeled/separated.
+- `src/services/report_service.py` (new, deterministic/no Streamlit): report assembly, sanitization (no secrets/raw prompts/internal paths), reproducibility metadata, Markdown/JSON/CSV export, strict import validation.
+- `tests/test_reports_and_lab.py`: same-seed identical results, identical initial conditions, multi-seed aggregation math, seed cap, no-benefit reported, metadata present, no-secrets export (fake env key injected), JSON round-trip, import rejection (unknown keys/wrong version/oversized/malformed), raw prompt/path sanitization, AppTest for page 08 comparison and page 09 empty/export.
+
+**Notes:**
+- No new LLM features. Agent summaries (when present) labeled "AI-generated explanation (not a measured result)".
+- No secrets/API keys/raw prompts/internal paths exported.
+
+**Tests:**
+- `python -m pytest tests/test_reports_and_lab.py -q` → **12 passed in 6.30s**
+- `python -m pytest -q` → **136 passed in 22.33s**
+
+
+### 2026-12-07 — Slice 5 (Agentic AI layer, Groq-optional)
+**Summary:** Added real tool-driven agent workflows and AI Control Center UI. LLM is optional (Groq) and used only for summarizing tool results; deterministic tools compute/validate all KPIs and allocations.
+
+**Added/changed:**
+- `src/services/groq_service.py`: reads `GROQ_API_KEY`/`GROQ_MODEL` from Streamlit secrets or environment only; no hardcoded secrets/model; no secret printing/logging/session-state/export. Timeout, bounded retries with backoff, 429/network/auth/malformed-response handling, prompt/response size caps, max tool rounds, max LLM calls per session. Structured `GroqResult` errors (never raise to UI).
+- `src/agents/tool_registry.py`: strict allowlisted read-only/gated tools (`get_network_state`, `get_kpis`, `get_alerts`, `get_forecast`, `run_optimizer` proposal-only, `validate_allocation`, `compare_strategies`, `explain_constraints`). Unknown tool/extra args rejected; arg type/enum/ID/size validation; outputs capped. `apply_allocation` is NOT LLM-callable; `apply_allocation_after_approval` exists for explicit UI approval after deterministic validation.
+- `src/agents/workflows.py`: deterministic Monitoring/Prediction/Optimization/SLA-Validation/Orchestrator agents. Bounded orchestrator flow monitor -> (predict) -> optimize -> validate -> propose. Structured run record includes status, tool calls/args/status/duration, outputs, validation, warnings/errors, duration, LLM status. LLM unavailable/failure => deterministic fallback labeled.
+- `pages/07_Agentic_AI_Center.py`: real AI Control Center (no mocked replies). Shows AI availability, runs Orchestrator/single agents, tool-call audit table, recommendation + validator result, Approve/Reject for proposals (apply only after approval + validator), session-only run history (no secrets), simulation-data label. Includes manual live-Groq checklist.
+- `tests/test_agents.py`: mocked Groq client only. Covers allowlist/arg validation, no-approval apply gate, invalid allocation blocked, no-key fallback, 429/timeout/malformed handling, call cap, secrets absent from results/state snapshot, prompt-injection string treated as untrusted data, deterministic fallback labeling, orchestrator e2e fake-client (propose->approve->apply->step), AppTest smoke/interaction for page 07 with AI unavailable.
+- `requirements.txt`: added `groq>=1.0.0` (tested with groq 1.7.0).
+
+**Safety notes:**
+- LLM never invents/computes/applies allocations or KPIs; all numbers come from deterministic Python tools.
+- Mutating apply requires explicit human approval in UI and passes deterministic validator before `Simulator.apply_allocation`.
+- Tool/data fields are wrapped as untrusted data in prompts; system prompt instructs model to ignore instructions inside data.
+- No real Groq API call made in tests. Live call is **unverified (needs user key)**.
+
+**Tests:**
+- `python -m pytest tests/test_agents.py -q` → **12 passed in 6.38s** (mocked Groq only)
+- `python -m pytest -q` → **124 passed in 19.59s**
+
+
+### 2026-12-07 — Network Configuration (Blueprint Module 2)
+**Summary:** Added scenario presets, full config validation, strict JSON round-trip, and a real Network Configuration page (simulation-only).
+
+**Added/changed:**
+- `src/config/presets.py`: five Blueprint presets (Small Network, Urban High-Demand, IoT-Dense, Critical Services, Mixed Traffic) and scenarios A-E builders; all values documented as simplified modeled profiles.
+- `src/core/validators.py`: `validate_sim_config_dict` + `validate_sim_config` — positive PRB budgets, slice min <= cell budget, min <= max, non-negative integer devices, cell/step safe limits, seed type, unknown-key checks; actionable messages; existing validators unchanged.
+- `src/config/config_io.py`: `export_config`, `export_config_json`, `import_config_dict`, `import_config_json` — schema version, strict unknown-key rejection, 200 KB size limit, malformed JSON rejection, no pickle/object loading, no secrets.
+- `src/services/simulation_service.py`: added `load_sim_config` (loads validated SimConfig, resets history) and registered Blueprint scenarios A-E in `PRESET_BUILDERS`.
+- `pages/02_Network_Configuration.py`: guided grouped form (network size, cell resources, slice profiles, traffic, simulation settings, initial allocation strategy Static/Equal/Rule-Based), preset selector, live summary before creation, advanced expander, inline validator errors, create via `simulation_service` (history reset), JSON export/import, history-clear warning + confirmation, Scenario F infeasible demo with exact conflict and refusal.
+- `tests/test_network_config.py`: validation rules, preset determinism, A-E selectable, JSON round-trip, unknown/oversized/malformed rejection, infeasible refusal, confirmation gating, AppTest page 02 interactions.
+
+**Tests:**
+- `python -m pytest tests/test_network_config.py -q` → **19 passed in 3.89s**
+- `python -m pytest -q` → **112 passed in 14.26s**
+
+**Notes:**
+- Simulation-only. No Groq/LLM. No real network data. No serialized/pickled configs accepted.
+
+### 2026-12-06 — Slice 4 (Traffic Prediction)
+**Summary:** Added deterministic simulation-history forecasting (baselines + ML), chronological evaluation (no leakage), prediction page, and optional measured predictive-vs-reactive optimizer comparison.
+
+**Added/changed:**
+- `src/ml/baselines.py`: last-value and moving-average forecasters (configurable window).
+- `src/ml/evaluation.py`: MAE/RMSE/MAPE (MAPE skipped with reason on zero/near-zero targets), chronological split, residual-based range helper.
+- `src/ml/traffic_predictor.py`: `RandomForestRegressor` (+ `HistGradientBoostingRegressor` option) with past-only lag/rolling/diff/step features; chronological train/eval split; `StandardScaler` fit on train only; recursive multi-step forecast; horizon capped by settings; structured `ForecastResult` (model, fallback+reason, horizon, forecasts, metrics, train/eval periods, uncertainty, limitations); explicit baseline fallback on insufficient history/training failure.
+- `src/config/settings.py`: prediction settings (min history steps, default/max horizon, test fraction, random state).
+- `pages/05_Prediction.py`: real simulator-history-only forecast chart (history + prediction + residual-based range), horizon/model selectors, baseline comparison, metrics, training/evaluation summary, insufficient-data warning/empty state.
+- `pages/06_Resource_Optimization.py`: optional off-by-default predictive optimization integration using existing `demands_by_cell`; measured Static vs Reactive (current demand) vs Predictive (forecast demand) comparison on same scenario/seed/initial conditions via real simulator (§17.1 Q1), including no-benefit case.
+- Replaced deprecated `use_container_width` with `width="stretch"/"width="content"` across pages (`01_Home`, `03_Network_Slicing`, `04_Traffic_Analytics`, `06_Resource_Optimization`, `08_Simulation_Lab`).
+- `tests/test_prediction.py`: leakage/future-row isolation, chronological split, scaler fit-on-train-only, fallback short history/training failure labeled, MAE/RMSE/MAPE-zero-skip, horizon cap, determinism, model-vs-baseline, forecast->optimizer->validate integration.
+- `tests/test_app_interactions.py`: AppTest smoke/interaction for `pages/05_Prediction.py`.
+
+**Tests:**
+- `python -m pytest tests/test_prediction.py -q` → **10 passed in 3.95s**
+- `python -m pytest tests/test_prediction.py tests/test_app_interactions.py -q` → **15 passed in 7.38s**
+- `python -m pytest -q` → **93 passed in 12.16s**
+
+**Notes:**
+- Simulation-only; no real/operator data. No Groq/LLM. No fake confidence intervals (uncertainty is residual-based range from validation errors).
+
+### 2026-12-06 — Slice 3 (Resource Optimization)
+**Summary:** Added deterministic, constraint-aware integer PRB optimizer (MILP), baselines, validator, optimization page, and tests.
+
+**Added/changed:**
+- `src/optimization/models.py`: `AllocationResult` + `ObjectiveProfile` (configurable weights / URLLC reserve / max-change / safe-load).
+- `src/optimization/allocation_validator.py`: deterministic hard-constraint validator (§9.3) reusing `check_allocation`; exact reasons for invalid allocations.
+- `src/optimization/baseline_strategies.py`: Static/Equal/Rule-Based baselines returning structured `AllocationResult`; expected KPIs via simulator `evaluate_slice`.
+- `src/optimization/allocation_solver.py`: integer MILP optimizer (`scipy.optimize.milp`, HiGHS). Variables `x[cell,slice]` integer; constraints: budget, min/max, optional URLLC reserve, optional max-change. Linearized penalties (unserved, latency/load shortfall PRB proxy, imbalance L1, reconfiguration L1). Infeasible => previous allocation kept, conflict explained.
+- `pages/06_Resource_Optimization.py`: scope/profile/constraints, run optimizer, previous vs proposed, validation, expected KPI delta, Apply via validator+`Simulator.apply_allocation`, strategy comparison (Static/Equal/Rule-Based/Optimized) on same scenario/seed/initial conditions with real simulator.
+- `pages/10_About_Help.py`: added optimizer assumptions/limitations note.
+- `pages/01_Home.py`: small guard around `st.page_link` for AppTest/direct-run robustness.
+- `tests/test_optimization.py`: constraints/property-style, infeasible unchanged-state, optimizer not worse than Static on objective, integer/determinism, validator rejection, integration optimize->validate->apply->step.
+- `tests/test_app_interactions.py`: AppTest interactions (Home load+run, Traffic Analytics CSV upload valid/invalid, Optimization run).
+
+**PKG-001 decision:** `scipy.optimize.milp` (SciPy 1.17.1, HiGHS) used; OR-Tools not required for current linearized formulation.
+
+**Tests:**
+- `python -m pytest -q` → **82 passed in 10.28s**
+
+**Notes:**
+- No Groq/LLM. No fake KPIs/charts. All values simulation-derived. Hard constraints never weakened silently.
+
+
+### 2026-12-06 — Slice 2 (Monitoring, congestion detection, Traffic Analytics)
+**Summary:** Added deterministic rule-based congestion/SLA detection, CSV validation/loading, and wired monitoring into UI (simulation/user-provided only).
+
+**Added/changed:**
+- `src/ml/congestion_detector.py`: rule-based alerts (utilization warning/critical, latency SLA warning/violation, throughput SLA violation) + optional IsolationForest ML anomaly detection only when history >= `anomaly_min_history_rows`; otherwise explicit fallback reason. Alerts labeled `rule-based` vs `ml-anomaly`.
+- `src/config/settings.py`: configurable thresholds (util warning/critical, SLA warning ratios, anomaly min history, CSV size/row limits).
+- `src/data/csv_validator.py`: validates required columns, dtypes, missing values, timestamps, duplicates, invalid numerics, slice_type values, file size/row limits; actionable errors; never silently accepts partial invalid file.
+- `src/data/data_loader.py`: converts validated CSV into dataset with user-declared source/limitations (never assumes real operator data).
+- `data/examples/example_traffic.csv` + `data/examples/traffic_csv_schema.md`.
+- `src/simulation/adapter.py`: added `targets_from_sim_config()`.
+- `pages/04_Traffic_Analytics.py`: real charts (time/cell/slice/distribution), spike/hotspot/slice-overload controls via TrafficEvent reset, CSV upload+validation+download example.
+- `pages/01_Home.py`: latest-step rule-based alerts with TEXT severity and links to affected pages.
+- `pages/03_Network_Slicing.py`: per-slice SLA warning/violation context from detector.
+- `tests/test_congestion_detector.py`, `tests/test_csv_validator.py`.
+
+**Tests:**
+- `python -m pytest -q` → **71 passed in 7.01s**
+
+**Notes:**
+- No Groq/LLM. No fake KPIs/charts. Data labeled Simulation / User-provided.
+
+
+### 2026-12-06 — Slice 1 integration (Simulator + KPIs wired to UI)
+**Summary:** Integrated existing simulation module into the app with real deterministic outputs.
+
+**Verified present (not rewritten):** `src/simulation/{models,traffic_generator,simulator,kpi_calculator,presets}.py`, `tests/test_simulator.py`.
+
+**Changes (smallest additions):**
+- Added `src/simulation/adapter.py` (Network/Cell/NetworkSlice -> SimConfig) and `src/services/simulation_service.py` (session_state-backed sim control).
+- Added hotspot/mixed scenario helpers in `src/simulation/presets.py` and 2 tests in `tests/test_simulator.py`.
+- Wired real simulator into pages: `01_Home.py` (live KPIs/cards/table/charts), `03_Network_Slicing.py` (per-slice demand/PRBs/throughput/latency/SLA text), `08_Simulation_Lab.py` (run/pause/step/reset-confirm/seed/scenario selector/traffic event controls).
+- Extended `src/core/state_manager.py` with simulator state keys.
+- Added `tests/test_simulation_integration.py` (adapter, full step, reset reproducibility, invalid allocation rejected, same-seed).
+
+**Tests:**
+- `python -m pytest -q` → **52 passed in 12.24s**
+
+**Notes:**
+- All displayed metrics/charts come from simulator outputs (no hardcoded KPIs).
+- Pages 02,04,05,06,07,09 remain not implemented.
+
+### 2026-12-06 — Blueprint realignment (PROMPT 02 setup)
+**Summary:** Realigned Phase 1 scaffold to the actual `PROJECT_BLUEPRINT.md` (which was missing in the previous session).
+
+**Files changed/added/removed:**
+- Added: `PROJECT_BLUEPRINT.md` (user-provided blueprint copy)
+- Renamed/replaced pages to Blueprint §6.3/§10.1: `02_Network_Configuration.py`, `03_Network_Slicing.py`, `04_Traffic_Analytics.py`, `05_Prediction.py`, `06_Resource_Optimization.py`, `07_Agentic_AI_Center.py`, `08_Simulation_Lab.py`, `09_Reports.py`, `10_About_Help.py`
+- Removed old mismatched stubs: `02_Scenario_Setup.py`, `03_Simulation.py`, `04_Analytics.py`, `05_Optimization.py`, `06_AI_Agent.py`, `07_Reports.py`, `08_Settings.py`, `09_About.py`
+- Updated: `app.py` (Blueprint nav labels/order), `src/core/schemas.py` (extended with Blueprint §7 fields + compatibility), `src/data/demo_data.py` (aligned field names), `src/ui/layout.py` (removed "Coming soon" stub helper), `tests/test_app_smoke.py` (new page names)
+- Rebuilt: `TODO.md` (Blueprint §16 roadmap + §21 priority order)
+
+**Decisions:**
+- Kept schema compatibility aliases to avoid breaking existing Phase 1 code/tests.
+- Replaced "Coming soon" stub text with honest "not implemented / tracked in TODO" notices; no fake actions/charts.
+
+**Tests:**
+- `python -m pytest -q` → **31 passed in 5.36s** (after realignment + schema/icon fixes)
+
+**Follow-up:**
+- Start Slice 1 (Simulator + KPIs): SIM-001..SIM-007.
+
+### 2026-12-06 — Phase 1: Project Foundation (initial)
+**Added**
+- Initial repository structure for S5G-RMS (software-only 5G simulation project).
+- Core domain schemas, validators, exceptions, config, state manager.
+- Deterministic "Balanced Network" demo scenario (3 cells x 3 slices, seed 42).
+- Streamlit app entry with sidebar navigation, Simulation badge/disclaimer, theme.
+- Home page with KPI cards, slice status cards, cell table, and Load Demo Scenario.
+- Stub pages (later replaced by Blueprint-aligned pages in realignment).
+- Pytest suite: schema tests, validator tests, and Streamlit AppTest smoke tests.
+- Docs: README, TODO, AGENT_HANDOFF, CHANGELOG.
+
+**Notes**
+- Simulation-only. No real 5G network, no hardware, no Docker.
+- No Groq/LLM integration.
+- `plotly` listed in requirements for later phases; not used by Phase 1 code.
+
+## 2026-12-10 - Slice 9: Open datasets (recorded) + Live Replay (local mock-verified)
+
+### Added
+- `src/data/remote_sources.py`: allowlisted verified open-dataset registry and safe fetch/sampling.
+  - Seeded with verified Slovak live-network PM-counter dataset (CETIN/Slovakia; Lehoczky et al., Scientific Data 2026; Zenodo record 17815388, DOI 10.5281/zenodo.17815388, CC BY 4.0). Verified metadata via Zenodo API/README/ZIP inspection.
+  - Enabled in-app entries: Dataset_01 LTE 2100 and NR 1800 CSVs inside `Dataset_01.zip` (8,333,223 bytes, verified). Dataset_02/03 not enabled for in-app fetch due size/cap.
+  - Safety: HTTPS-only, allowlisted domains (`zenodo.org`/subdomains), DNS private/reserved-IP block, redirect allowlist enforcement, timeout, max download bytes (12 MB), streamed read cap, HTML content-type block, no auth/secrets, SHA-256 recorded.
+  - Bounded chunked ZIP CSV sampling by selected cells/time window/row cap before full processing (max 10 cells, 20000 rows).
+- `tests/test_remote_sources.py` (mock HTTP / synthetic Slovak-shaped fixture; no real network): allowlist/HTTPS/redirect/oversize/timeout rejection, caps, schema mismatch, chunked selection, SHA-256+license+citation provenance, adapter mapping, replay determinism, step/pause/cap logic, AppTest open-datasets offline error+license gate, AppTest Simulation Lab replay controls smoke.
+
+### Changed
+- `pages/04_Traffic_Analytics.py`: added "Open datasets (recorded)" tab (allowlisted pick, license/citation/size/columns, license confirmation gate, bounded download, cell/time-window sample selection, mapping/quality/calibration handoff into existing Real Data Mode flow). Manual CSV upload preserved. Clear offline/blocked/too-large/schema-mismatch errors.
+- `pages/08_Simulation_Lab.py`: added "Live Replay (Recorded Data)" controls (play/pause/step, speed, hard auto-step cap). Rerun-based `st.fragment(run_every=1.0)` when available; fallback disables auto-play (no tight rerun loop). Labeled "Replay of recorded data (not a live network feed)". No background threads.
+
+### Honesty / limits
+- Real data = recorded demand/counter input only. Latency/SLA/PRB capacity/KPIs remain modeled. No live network feed/connection/control.
+- Real dataset download/end-to-end manual verification: **unverified (needs user + internet)**.
+- Streamlit Cloud/browser visual check for new tab/replay: **unverified (needs user)**.
+
+### Verified
+- `cd "E:\Graduation Projects\S5G-RMS"; & "C:\Users\USER\AppData\Local\Programs\Python\Python312\python.exe" -m pytest tests/test_remote_sources.py -q` -> `8 passed`.
+- `cd "E:\Graduation Projects\S5G-RMS"; & "C:\Users\USER\AppData\Local\Programs\Python\Python312\python.exe" -m pytest -q` -> `176 passed in 36.44s`.
+- `python -m py_compile src/data/remote_sources.py pages/04_Traffic_Analytics.py pages/08_Simulation_Lab.py` -> `PY_COMPILE_OK`.
+
+## 2026-12-10 - Slice 9 addendum: NR column/cell_id verification fix
+- Checked NR real columns from cached `Dataset_01_NR_1800.csv` (Dataset_01.zip) and fetched Zenodo README (allowlisted). README states mandatory columns and that full field dictionary is in Data Descriptor (no explicit data-volume unit in README).
+- `src/data/remote_sources.py`: NR spec now documents `5G data volume DL` as verified default demand column; `5G RB utilization` exposed as optional PRB/load column; added derived `cell_id_site_sector` (`<Base station>|S<Sector>`) to avoid sector merge; default mapping cell id prefers derived column. Unit is explicit user choice (no guessed hardcoded unit).
+- `pages/04_Traffic_Analytics.py`: preselects derived mapping cell-id column when present.
+- `tests/test_remote_sources.py`: added NR real-column-name synthetic fixture test (demand column, sector cell_id derivation, explicit mb_per_interval conversion).
+- Verified: `python -m pytest tests/test_remote_sources.py -q` -> 9 passed; `python -m pytest -q` -> 177 passed.
+
+## 2026-12-10 - Slice 9 addendum: Data Descriptor rules (NR demand/missingness/citation/calibration)
+- `src/data/remote_sources.py`: citation now includes both Data Descriptor DOI `10.1038/s41597-026-07723-0` and Zenodo DOI `10.5281/zenodo.17815388` (v1) + file used; provenance includes both DOIs/version/file. NR demand column remains `5G data volume DL` (verified); unit documented as MB per 15-min interval default per Data Descriptor Table 4 (user-confirmed instruction), but unit/interval remain explicit user-selectable (no guessed hardcode).
+- `src/data/data_mapping.py`: added unavailable/non-operational row detection (`energy+nearly_all_other_kpis_missing_or_zero` AND demand missing/zero) with default `flag_exclude` (counted, never imputed as zero demand), user-selectable `flag_keep`/`reject`; quality/provenance fields added. Provenance assumptions include calibration/demand-shape/5G-low-utilisation/PRB-subcarrier-assumption note.
+- `pages/04_Traffic_Analytics.py`: unavailable-policy selector + calibration note/warning; missing-demand-never-zero caption.
+- `tests/test_remote_sources.py`: added NR fixture test for unavailable-row flag+exclude (no zero-demand imputation) and both-DOI citation/provenance.
+- Verified: `python -m pytest tests/test_remote_sources.py tests/test_real_data_mode.py -q` -> 30 passed; `python -m pytest -q` -> 178 passed.
+
+## 2026-12-11 - Slice 10: DL forecasters (GRU/TCN) + perf measurement pass (additive)
+- `src/ml/dl/forecasting.py` (new): lazy-torch GRU/TCN direct multi-step forecasters; chronological train/val/test split; scaler fit on train only; early stopping; fixed seeds + CPU thread cap; budget caps (epochs/seconds/rows/params) with clean `DLBudgetExceededError`; residual-based validation range (labeled, not confidence). Artifact save/load: `weights.pt` state_dict + `metadata.json`, strict schema validation, `torch.load(weights_only=True)`, rejects non-`.pt`/tampered/mismatched.
+- `src/ml/dl/__init__.py` (new): lazy exports.
+- `src/ml/traffic_predictor.py`: additive support for `model_name='gru'|'tcn'` and `artifact_dir`/`dl_budget` args; fallback to baseline with labeled reason when torch missing/fails/budget exceeded; default behavior unchanged.
+- `pages/05_Prediction.py`: model choices include GRU/TCN; capped DL budget controls; Load pretrained artifact option; "Compare models (same split)" table; honest fallback/limitation labels. Fixed session-state defaults for AppTest robustness.
+- `scripts/train_dl.py` (new): offline CLI training on mapped CSV; writes artifact folder.
+- `requirements-dl.txt` (new): optional CPU torch (`torch==2.10.0`). Core `requirements.txt` unchanged.
+- Tests added: `tests/test_dl_forecasting.py`, `tests/test_forecast_optimizer_integration.py`, `tests/test_prediction_page.py`.
+- Verification: baseline `pytest -q` before changes 178 passed. After changes 186 passed, 4 failed (environment-only: real GROQ_API_KEY present causing Groq-unavailable tests to observe live AI; not caused by Slice 10). DL tests executed (torch 2.10.0+cpu installed); they skip with explicit reason when torch missing.

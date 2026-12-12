@@ -1,0 +1,10 @@
+﻿timestamp,cell_id,slice_type,traffic_demand_mbps,connected_devices,available_prbs,allocated_prbs,observed_latency_ms,throughput_mbps
+2026-01-01T00:00:00Z,cell-001,eMBB,55.0,60,100,45,18.5,45.0
+2026-01-01T00:00:00Z,cell-001,URLLC,6.0,20,100,30,2.1,6.0
+2026-01-01T00:00:00Z,cell-001,mMTC,2.5,180,100,25,55.0,2.5
+2026-01-01T00:05:00Z,cell-001,eMBB,62.0,65,100,45,22.0,50.0
+2026-01-01T00:05:00Z,cell-001,URLLC,7.0,22,100,30,2.4,7.0
+2026-01-01T00:05:00Z,cell-001,mMTC,3.0,190,100,25,58.0,3.0
+2026-01-01T00:10:00Z,cell-002,eMBB,70.0,75,100,50,24.0,55.0
+2026-01-01T00:10:00Z,cell-002,URLLC,5.0,12,100,25,1.8,5.0
+2026-01-01T00:10:00Z,cell-002,mMTC,2.0,150,100,25,52.0,2.0

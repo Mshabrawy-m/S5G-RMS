@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#0F766E"            # teal
+backgroundColor = "#FAF8F5"         # warm light
+secondaryBackgroundColor = "#F0EFEB" # warm sidebar/panels
+textColor = "#1F2D3D"               # dark slate
+font = "sans serif"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
