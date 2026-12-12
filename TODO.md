@@ -123,6 +123,15 @@ eproducibility.data_provenance) and shown in UI. Session-only; no raw rows/secre
 - [x] DATA-URL-008 - Tests (mock HTTP only, no real network): allowlist/HTTPS/redirect/oversize/timeout rejection, size+row caps, schema mismatch, chunked sample selection, SHA-256+license+citation provenance, adapter mapping on synthetic Slovak-shaped fixture, replay determinism, step/pause/cap logic, AppTest open-datasets offline error + license gate, AppTest Simulation Lab replay controls smoke.
 - [x] DATA-URL-011 - NR adapter verified against real column names + descriptor-confirmed rules (per user/Data Descriptor Table 4): `5G data volume DL` default demand column; unit documented as MB per 15-min interval default (explicit user-selectable, not guessed); unavailable/non-operational rows (energy+most KPIs missing/zero, demand missing/zero) flagged+excluded by default (never imputed as zero demand); citation/provenance includes both DOIs (descriptor 10.1038/s41597-026-07723-0 + Zenodo 10.5281/zenodo.17815388) and dataset version/file; calibration note added (demand shape, not real congestion; 5G utilisation low per descriptor; PRB/subcarrier spacing user assumptions).
 
+## Post-publish hardening (2026-12-12 session)
+- [x] TASK 1 - Python version consistency: `runtime.txt` -> `python-3.12`, README updated (Python 3.12.10 tested; Streamlit Cloud select Python 3.12; runtime.txt informational), `.python-version` added (`3.12`). Full suite pass.
+- [~] TASK 2 - Widget isolation (PARTIAL): behavioral workspace-state isolation already verified by state_manager tests; `src/ui/real_data_wizard.py` uses workspace-scoped keys via `workspace_widget_key()/_k()`. **Remaining (not completed):** 115+ stateful widget calls across `pages/*.py` still missing workspace-scoped keys (mechanical pass attempted but reverted to avoid unsafe partial refactor). Needs a careful mechanical keying pass + AST guard test across pages.
+- [x] TASK 3 - CI added: `.github/workflows/tests.yml` (Python 3.12, pip cache, `pip install -r requirements.txt`, `pytest -q`, no secrets, no network; conftest blocks network). README badge added. Full suite pass.
+- [ ] TASK 4 - Real-data forecasting benchmark script/docs (`docs/RESULTS.md`, `results.json`) not completed (context limit). No numbers invented.
+- [~] TASK 5 - Slice 11 P3 not completed (context limit).
+- [ ] TASK 6 - Performance measurements not completed (context limit).
+- [!] TASK 7 - LICENSE not added: user left placeholder (`MIT` or `none`) unanswered; no license invented.
+
 ## Slice 11 - Two workspaces (PARTIAL, verified core)
 - [x] WS-001 - `src/core/workspace.py` added (sim/real keys, honest labels, normalization). No Streamlit UI logic besides thin access pattern.
 - [x] WS-002 - `src/core/state_manager.py` extended additively: workspace-namespaced state (`__workspaces__`), `active_workspace` global default `sim`, `get/set_active_workspace()`, backward-compat flat-key mirror for active workspace. Default `sim` keeps existing behavior.

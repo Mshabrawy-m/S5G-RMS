@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-12 - Post-publish hardening (tasks 1-3, partial)
+
+### Changed
+- Python version consistency: `runtime.txt` set to `python-3.12` (informational), README clarified Python 3.12.10 tested / Streamlit Cloud select Python 3.12, added `.python-version` (`3.12`).
+
+### Added
+- CI workflow: `.github/workflows/tests.yml` (Python 3.12, pip cache, `pytest -q`, no secrets/network; 10-min timeout). README Tests badge added.
+
+### Partial / not completed
+- Task 2 (widget isolation): `src/ui/real_data_wizard.py` already uses workspace-scoped keys; behavioral workspace isolation covered by existing state_manager tests. **Not completed:** mechanical workspace-key pass for remaining stateful widgets in `pages/*.py` (attempted, reverted to avoid unsafe partial refactor). No AST guard added for pages.
+- Tasks 4-6 not completed (context limit). Task 7 LICENSE not added (user did not choose MIT/none).
+
+### Verified
+- Full suite after Task 1: **214 passed, 0 failed, 0 skipped**.
+- Full suite after Task 3: **214 passed, 0 failed, 0 skipped**.
+
 ## 2026-12-12 - GitHub publish (verified)
 
 ### Repo hygiene / publish

@@ -1,4 +1,6 @@
-# S5G-RMS — Smart 5G Network Resource Management System (Simulation)
+# S5G-RMS - Smart 5G Network Resource Management System (Simulation)
+
+[![Tests](https://github.com/Mshabrawy-m/S5G-RMS/actions/workflows/tests.yml/badge.svg)](https://github.com/Mshabrawy-m/S5G-RMS/actions/workflows/tests.yml)
 
 Software-only graduation project that simulates 5G-inspired network slicing and PRB (Physical Resource Block) allocation decisions. **No real 5G network, no hardware, no live operator data.**
 
