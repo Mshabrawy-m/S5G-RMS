@@ -8,6 +8,7 @@
 
 ## 2. Current Phase
 - **Slice 11 P1/P2 + Real Data Mode wizard rebuild completed (PARTIAL overall)** on top of Slice 10 + surgical fixes. P1 isolation correctness, P2 Real-no-data page guards, and the stubbed `pages/04_Traffic_Analytics.py` Real Data Mode UI rebuild are verified. P3/P4 deferred. Real Zenodo download/end-to-end, browser visual review, Streamlit Cloud deploy, and live Groq API behavior remain **unverified/manual**.
+- **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Commit `dfc6674` ("S5G-RMS v1: simulator, monitoring, optimizer, prediction, Groq agents, real-data and simulated workspaces") merged with remote initial commit (`1d8d993`) via `git pull origin main --allow-unrelated-histories --no-rebase` (README add/add conflict resolved keeping our project README), merge commit `d256cc6`, pushed to `origin/main`. No secrets committed (`.streamlit/secrets.toml` gitignored; only `secrets.toml.example` tracked).
 
 ## 3. Last verified status (project venv)
 - Venv: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe` (Python 3.12.10, torch 2.15.0+cpu installed).

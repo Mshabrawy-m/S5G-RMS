@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-12 - GitHub publish (verified)
+
+### Repo hygiene / publish
+- Backup created before publish: `E:\Graduation Projects\S5G-RMS-backup-v13` (excluded `.venv/__pycache__/.pytest_cache`).
+- Secret scan (file names/line numbers only; no values printed): real secret only in gitignored `.streamlit/secrets.toml`; other `gsk_` matches were code/test checks or placeholders (`secrets.toml.example`, blueprint). No secrets committed.
+- Git: local `main` committed as `dfc6674` ("S5G-RMS v1: simulator, monitoring, optimizer, prediction, Groq agents, real-data and simulated workspaces"), remote `https://github.com/Mshabrawy-m/S5G-RMS.git` had initial commit `1d8d993`; pulled with `--allow-unrelated-histories --no-rebase` (README add/add conflict resolved keeping our project README), merge commit `d256cc6`, pushed to `origin/main`.
+- Verification: `git ls-files` contains only `.streamlit/secrets.toml.example` (no real secrets/.venv/caches).
+- Tests before push and after merge resolution: **214 passed, 0 failed, 0 skipped** (project venv).
+
 ## 2026-12-12 - Real Data Mode wizard rebuild (verified, no P3/P4)
 
 ### Added
