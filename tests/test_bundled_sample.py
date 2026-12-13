@@ -10,6 +10,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 import zipfile
 
@@ -32,7 +33,16 @@ def _load_builder_module():
     spec = importlib.util.spec_from_file_location("make_real_sample", path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # Register BEFORE exec: modules with `from __future__ import annotations` +
+    # @dataclass resolve string annotations via sys.modules[cls.__module__].
+    # Executing unregistered raises AttributeError in dataclasses._is_type
+    # (verified on Python 3.12 and 3.14).
+    sys.modules[spec.name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
     return mod
 
 
@@ -73,6 +83,45 @@ def test_tampered_bundled_sample_raises(tmp_path):
 
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         verify_bundled_sample(tmp_path)
+
+
+def test_dataclass_module_dynamic_import_requires_sys_modules_registration(tmp_path):
+    """Root cause of the Python 3.14 crash: importlib-exec a module without registering it.
+
+    With `from __future__ import annotations`, a @dataclass resolves string annotations
+    through sys.modules[cls.__module__]; an unregistered module yields None -> AttributeError.
+    The same failure reproduces on Python 3.12. Registering first (correct recipe) works.
+    """
+    plugin = tmp_path / "probe_plugin.py"
+    plugin.write_text(
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "@dataclass\n"
+        "class P:\n"
+        "    x: int\n",
+        encoding="utf-8",
+    )
+
+    spec = importlib.util.spec_from_file_location("probe_unregistered", plugin)
+    mod = importlib.util.module_from_spec(spec)
+    assert "probe_unregistered" not in sys.modules
+    with pytest.raises(AttributeError, match="__dict__"):
+        spec.loader.exec_module(mod)
+
+    spec2 = importlib.util.spec_from_file_location("probe_registered", plugin)
+    mod2 = importlib.util.module_from_spec(spec2)
+    sys.modules[spec2.name] = mod2  # the line that matters
+    try:
+        spec2.loader.exec_module(mod2)
+        assert mod2.P(3).x == 3
+    finally:
+        sys.modules.pop(spec2.name, None)
+
+
+def test_dynamic_builder_loader_registers_module_in_sys_modules():
+    mod = _load_builder_module()
+    assert sys.modules.get("make_real_sample") is mod
+    assert hasattr(mod, "build_sample")
 
 
 def test_bundled_sample_is_stored_lf_only_and_size_matches_provenance():

@@ -13,8 +13,9 @@ Software-only graduation project that simulates 5G-inspired network slicing and 
 - Strategy comparison and multi-seed experiments (same conditions) with CSV/JSON/Markdown reports.
 
 ## Requirements
-- Python 3.12 recommended (tested with Python 3.12.10 in the project venv; CI uses Python 3.12).
-- `runtime.txt` is informational (`python-3.12`). For Streamlit Community Cloud, select **Python 3.12** in Advanced settings.
+- **Python 3.12 is the recommended runtime** (measured in the project venv with Python 3.12.10: full suite **224 passed, 0 failed, 0 skipped**).
+- **Python 3.14 is also supported** by the pinned dependencies. Measured on CPython 3.14.3: **218 passed, 1 skipped** (the optional torch DL test module is skipped because `requirements.txt` intentionally excludes torch). CI runs both 3.12 and 3.14, and both must pass.
+- `runtime.txt` is informational (`python-3.12`). For **Streamlit Community Cloud, select Python 3.12 in Advanced settings** (recommended). If you choose 3.14, keep the pinned `requirements.txt`.
 - See `requirements.txt` for pinned compatible dependencies.
 
 ## Install
@@ -65,8 +66,9 @@ Local: copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and f
 ## Streamlit Community Cloud deployment (when you decide)
 1. Push the repo to GitHub (no secrets committed).
 2. In Streamlit Community Cloud, create app from `app.py`.
-3. Set app secrets (names only): `GROQ_API_KEY`, `GROQ_MODEL` (optional; core works without them).
-4. Deploy. If Groq is unavailable, the app should still run in deterministic fallback mode.
+3. In **Advanced settings**, choose **Python 3.12** (recommended). Do not rely on the platform default.
+4. Set app secrets (names only): `GROQ_API_KEY`, `GROQ_MODEL` (optional; core works without them).
+5. Deploy. If Groq is unavailable, the app should still run in deterministic fallback mode.
 
 ## Limitations
 - Simulation-only; simplified modeled profiles; not real 5G/3GPP/RF/operator data.

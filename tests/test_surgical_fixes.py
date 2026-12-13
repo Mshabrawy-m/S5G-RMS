@@ -169,6 +169,42 @@ def test_sector_aware_cell_id_avoids_unintended_merge():
     assert set(res.dataframe["cell_id"].unique()) == {"BS1|SA", "BS1|SB"}
 
 
+def test_dynamic_module_loaders_register_in_sys_modules():
+    """Any spec_from_file_location/exec_module helper must register the module first.
+
+    Otherwise a module using `from __future__ import annotations` + @dataclass crashes
+    inside dataclasses._is_type on both Python 3.12 and 3.14.
+    """
+    bad: list[str] = []
+    for p in _py_files():
+        tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+            executes = any(
+                isinstance(c.func, ast.Attribute) and c.func.attr == "exec_module"
+                for c in calls
+            )
+            if not executes:
+                continue
+            registers = any(
+                isinstance(n, ast.Assign)
+                and any(
+                    isinstance(t, ast.Subscript)
+                    and isinstance(t.value, ast.Attribute)
+                    and isinstance(t.value.value, ast.Name)
+                    and t.value.value.id == "sys"
+                    and t.value.attr == "modules"
+                    for t in n.targets
+                )
+                for n in ast.walk(fn)
+            )
+            if not registers:
+                bad.append(f"{p.relative_to(ROOT)}:{fn.lineno} {fn.name}()")
+    assert bad == [], f"exec_module without sys.modules registration: {bad}"
+
+
 def test_network_guard_blocks_real_http():
     import requests
 
