@@ -1,0 +1,113 @@
+{
+  "sample_file": "zenodo17815388_dataset01_nr_sample.csv",
+  "sample_sha256": "0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16",
+  "sample_rows": 10749,
+  "sample_cells": 8,
+  "sample_time_range_utc": {
+    "start": "2023-10-06T21:45:00Z",
+    "end": "2023-10-20T21:30:00Z"
+  },
+  "source": {
+    "provider": "Zenodo",
+    "record": "17815388",
+    "dataset_id": "slovak_pm_counters_dataset01_nr1800",
+    "url": "https://zenodo.org/api/records/17815388/files/Dataset_01.zip/content",
+    "zip_filename": "Dataset_01.zip",
+    "inner_csv": "Dataset_01/Baseband_02/Dataset_01_NR_1800.csv",
+    "source_zip_sha256": "e54a08b7df91526a02b3c214cd54bb42e0ddd938fe4d00e4e91ce44fc6c7abae",
+    "source_zip_bytes": 8333223,
+    "dataset_version": "v1 (Zenodo record 17815388)",
+    "data_descriptor_doi": "10.1038/s41597-026-07723-0",
+    "zenodo_record_doi": "10.5281/zenodo.17815388",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "citation": "Lehoczky P., Turcsany M., Krajcovicova L., Zatroch F., Kajan M., Galinski M. Performance Management Counters from Live 5G, 4G and 2G Radio Access Network. Scientific Data (2026). https://doi.org/10.1038/s41597-026-07723-0. Dataset: Zenodo record 17815388, version v1. https://doi.org/10.5281/zenodo.17815388. CC BY 4.0."
+  },
+  "selection": {
+    "method": "deterministic: sectors with fewest unavailable rows (demand+RB-util missing/zero proxy), tie-break by cell_id; contiguous window from first selected timestamp",
+    "max_sectors": 8,
+    "days": 14,
+    "selected_sectors": [
+      "Site 107|S1",
+      "Site 107|S2",
+      "Site 107|S3",
+      "Site 109|S1",
+      "Site 109|S2",
+      "Site 109|S3",
+      "Site 126|S1",
+      "Site 126|S2"
+    ],
+    "sector_unavailable_counts": [
+      {
+        "cell_id_site_sector": "Site 107|S1",
+        "unavailable_rows": 0,
+        "rows_considered": 1775
+      },
+      {
+        "cell_id_site_sector": "Site 107|S2",
+        "unavailable_rows": 0,
+        "rows_considered": 1775
+      },
+      {
+        "cell_id_site_sector": "Site 107|S3",
+        "unavailable_rows": 0,
+        "rows_considered": 1775
+      },
+      {
+        "cell_id_site_sector": "Site 109|S1",
+        "unavailable_rows": 0,
+        "rows_considered": 2963
+      },
+      {
+        "cell_id_site_sector": "Site 109|S2",
+        "unavailable_rows": 0,
+        "rows_considered": 2963
+      },
+      {
+        "cell_id_site_sector": "Site 109|S3",
+        "unavailable_rows": 0,
+        "rows_considered": 2963
+      },
+      {
+        "cell_id_site_sector": "Site 126|S1",
+        "unavailable_rows": 0,
+        "rows_considered": 2966
+      },
+      {
+        "cell_id_site_sector": "Site 126|S2",
+        "unavailable_rows": 0,
+        "rows_considered": 2966
+      }
+    ],
+    "dropped_sector_count": 67
+  },
+  "columns_kept": [
+    "Base station",
+    "Sector",
+    "Timestamp",
+    "5G data volume DL",
+    "5G RB utilization",
+    "cell_id_site_sector"
+  ],
+  "changes": [
+    "Subset of sectors and contiguous time window only.",
+    "Kept only mapping-needed columns plus derived cell_id_site_sector.",
+    "No imputation, no synthetic values added.",
+    "Timestamps normalized to UTC ISO-8601 strings.",
+    "Anonymised identifiers preserved as provided by source."
+  ],
+  "mapping_defaults": {
+    "timestamp_col": "Timestamp",
+    "cell_id_col": "cell_id_site_sector",
+    "demand_col": "5G data volume DL",
+    "slice_type_col": null,
+    "demand_unit": "mb_per_interval",
+    "interval_seconds": 900,
+    "timezone": "UTC",
+    "missing_policy": "interpolate_short_gaps",
+    "max_gap_steps": 2,
+    "unavailable_policy": "flag_exclude",
+    "duplicate_policy": "sum"
+  },
+  "honest_note": "Recorded demand input only. Not a live network feed. KPIs/latency/capacity remain modeled in S5G-RMS."
+}

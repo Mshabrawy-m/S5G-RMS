@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-13 - Bundled real sample + out-of-the-box Real Data auto-activation (verified)
+
+### Added
+- `scripts/make_real_sample.py`: deterministic builder for a small CC BY 4.0 subset of Zenodo 17815388 `Dataset_01` / `Dataset_01_NR_1800.csv` (cached ZIP or allowlisted fetch requiring `--accept-license`). Writes `data/samples/zenodo17815388_dataset01_nr_sample.csv`, `data/samples/SAMPLE_PROVENANCE.json` (both DOIs, source ZIP + sample SHA-256, selection rule, row counts, changes, UTC), and `data/samples/NOTICE.md` (attribution/citations/modified-subset statement).
+- `src/data/bundled_sample.py`: SHA-256 verification + existing-path mapping + documented default calibration + replay config. No network, no synthetic traffic.
+- `tests/test_bundled_sample.py` (10 tests): verification, tamper fallback, defaults/calibration, determinism, export provenance, synthetic-ZIP builder (no network), REAL-only reset, no-synthetic reset guard, visible banner.
+
+### Changed
+- `src/services/simulation_service.py`: `auto_activate_bundled_real_data()` auto-loads the verified bundled sample in the REAL workspace on first use; synthetic generator is never used (even when a preset scenario label is passed while replay is active); missing/corrupt sample falls back to explicit empty state with a clear error.
+- `src/ui/layout.py`: `require_real_data_ready()` attempts bundled auto-load before blocking; badge shows bundled sample + CC BY 4.0 attribution-in-NOTICE suffix; visible "default calibration applied" warning.
+- `src/ui/real_data_wizard.py`: added `render_data_source_selector()` (Bundled sample / Open datasets / Upload CSV) with provenance/citations and a confirm-gated REAL-only reset.
+- `pages/04_Traffic_Analytics.py`: calls the data-source selector inside Real Data Mode (rest unchanged).
+- `pages/10_About_Help.py`: added bundled-sample attribution/citation section.
+- `tests/test_workspace_isolation.py`: no-data generation test replaced by bundled auto-load test; all-pages AppTest now asserts auto-load, `real_data_loaded True`, bundled info, and untouched Simulated namespace.
+- `README.md`: documents the bundled sample, license/attribution, default calibration, and that the full dataset remains downloadable via Open datasets.
+
+### Bundled sample facts
+- File: 586 KB (`599,396` bytes), 10,749 rows, 8 cells.
+- Time range: UTC `2023-10-06T21:45:00Z` -> `2023-10-20T21:30:00Z`.
+- Sample SHA-256: `0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16`.
+- Simulation step cap: committed CSV keeps the full window (1,344 unique timestamps); replay maps the first 200 timestamps (app max) to keep auto-load fast. Recorded in provenance.
+
+### Verified
+- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **224 passed, 0 failed, 0 skipped** (107.18s).
+
 ## 2026-12-12 - Post-publish hardening (tasks 1-3, partial)
 
 ### Changed

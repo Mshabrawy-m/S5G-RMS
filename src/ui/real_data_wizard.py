@@ -308,3 +308,64 @@ def render_activate() -> None:
         st.success("Real recorded demand replay activated in the active workspace. KPIs remain modeled (not a real network).")
         st.rerun()
 
+
+
+def render_data_source_selector() -> None:
+    """Real-workspace data source selector (bundled/open/upload)."""
+    from src.core.state_manager import get_active_workspace, reset_state
+    from src.core.workspace import is_real_workspace
+    from src.services.simulation_service import auto_activate_bundled_real_data
+
+    if not is_real_workspace(get_active_workspace()):
+        return
+
+    st.markdown("#### Data source (Real workspace)")
+    st.caption("Real Data uses recorded demand only. No synthetic traffic generator. Switching source clears only Real workspace derived state.")
+    info = get_state("data_source_info") or {}
+    bundled = bool(info.get("bundled"))
+    loaded = bool(get_state("real_data_loaded"))
+    default = "Bundled sample" if bundled or (loaded and not info.get("source_name") == "user_upload") else "Upload CSV"
+    # If loaded from open dataset flow, prefer Open datasets
+    if loaded and str(info.get("data_source_type") or "") == "open_recorded_dataset":
+        default = "Open datasets (download)"
+    options = ["Bundled sample", "Open datasets (download)", "Upload CSV"]
+    choice = st.selectbox("Data source", options, index=options.index(default) if default in options else 0, key=_k("data_source_choice"))
+
+    if choice == "Bundled sample":
+        st.caption("Bundled sample: Zenodo 17815388 Dataset_01 NR (CC BY 4.0). Attribution/citation shown below and in NOTICE.")
+        try:
+            from src.data.bundled_sample import load_bundled_provenance
+            prov = load_bundled_provenance()
+            src = prov.get("source", {})
+            st.write({
+                "sample": prov.get("sample_file"),
+                "rows": prov.get("sample_rows"),
+                "cells": prov.get("sample_cells"),
+                "time_range_utc": prov.get("sample_time_range_utc"),
+                "data_descriptor_doi": src.get("data_descriptor_doi"),
+                "zenodo_record_doi": src.get("zenodo_record_doi"),
+                "license": src.get("license"),
+                "citation": src.get("citation"),
+            })
+        except Exception as e:
+            st.warning(f"Bundled provenance not available: {e}")
+
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("Load bundled sample (recorded demand)", key=_k("load_bundled")):
+                sim = auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
+                if sim is not None:
+                    st.success("Bundled recorded sample loaded in Real workspace. KPIs remain modeled.")
+                    st.rerun()
+                st.error((get_state("data_source_info") or {}).get("error") or "Bundled sample could not be loaded.")
+        with c2:
+            confirm = st.checkbox("Confirm reset Real workspace derived state", key=_k("confirm_reset_real"))
+            if st.button("Reset Real workspace state", disabled=not confirm, key=_k("reset_real_ws")):
+                reset_state()
+                st.success("Real workspace state reset (Simulated workspace untouched).")
+                st.rerun()
+
+    elif choice == "Open datasets (download)":
+        st.info("Use the Open datasets (recorded) tab below to download an allowlisted sample. Activation will apply to Real workspace only.", icon=":material/download:")
+    else:
+        st.info("Use Manual CSV upload / Real Data Mode mapping below. Activation will apply to Real workspace only.", icon=":material/upload:")

@@ -46,14 +46,30 @@ def workspace_badge() -> None:
         badge = workspace_badge_text(ws)
         if is_real_workspace(ws):
             info = get_state("data_source_info") or {}
-            loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or (info.get("mode") == "user_provided")
+            loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or (info.get("mode") in {"user_provided", "real_recorded"})
             src = info.get("source_name") or "no recorded data loaded"
+            bundled = bool(info.get("bundled"))
+            suffix = " (bundled sample, CC BY 4.0 - attribution in NOTICE)" if bundled else ""
             st.info(
-                f"Workspace: **{badge}** - {label}. Source: {src}. "
+                f"Workspace: **{badge}** - {label}. Source: {src}{suffix}. "
                 "Latency/SLA/PRB capacity/KPIs remain modeled. Not a real network.",
                 icon=":material/database:",
             )
+            cal = (info.get("provenance") or {}).get("calibration") or info.get("calibration") or {}
+            if loaded and cal.get("applied"):
+                st.warning(
+                    "Default calibration applied: "
+                    f"target peak utilization {float(cal.get('target_peak_utilization', 0.75)):.2f}, "
+                    f"assumed {int(cal.get('assumed_total_prb_per_cell', 100))} PRBs/cell, "
+                    f"eta {float(cal.get('applied_eta_mbps_per_prb', 1.0)):.4g} Mbps/PRB. "
+                    "Demand magnitude rescaled; demand shape preserved (not real congestion). "
+                    "Change it in Network Configuration / Real Data Mode.",
+                    icon=":material/tune:",
+                )
             if not loaded:
+                err = info.get("error")
+                if err:
+                    st.error(f"Bundled real sample could not be loaded automatically: {err}")
                 st.warning(
                     "No real recorded data loaded in this workspace. Go to Traffic Analytics -> Open datasets / Upload, map columns, then activate replay. No generated traffic is used here.",
                     icon=":material/info:",
@@ -73,8 +89,9 @@ def require_real_data_ready(*, allow_without_data: bool = False) -> bool:
     """Guard for Real workspace pages.
 
     Returns True when the page may proceed.
-    In Real workspace with no loaded recorded data, shows an actionable empty state
-    and returns False (caller should st.stop()). In Sim workspace returns True.
+    In Real workspace with no loaded recorded data, attempts bundled-sample auto-load
+    (verified SHA-256, no synthetic generator). If still unavailable, shows an
+    actionable empty state and returns False (caller should st.stop()).
     """
     try:
         from src.core.state_manager import get_active_workspace, get_state
@@ -83,12 +100,23 @@ def require_real_data_ready(*, allow_without_data: bool = False) -> bool:
         if not is_real_workspace(ws):
             return True
         info = get_state("data_source_info") or {}
-        loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or (info.get("mode") == "user_provided" and bool(info.get("source_name")))
-        # also accept active replay payload
+        loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or (info.get("mode") in {"user_provided", "real_recorded"} and bool(info.get("source_name")))
         if not loaded:
             loaded = bool(get_state("replay_payload"))
+        # Auto-load bundled recorded sample once (real workspace must work out of the box).
+        if not loaded and not allow_without_data:
+            try:
+                from src.services.simulation_service import auto_activate_bundled_real_data
+                auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
+                info = get_state("data_source_info") or {}
+                loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or bool(get_state("replay_payload"))
+            except Exception:
+                loaded = False
         if loaded or allow_without_data:
             return True
+        err = (get_state("data_source_info") or {}).get("error")
+        if err:
+            st.error(f"Bundled real sample could not be loaded automatically: {err}")
         st.warning(
             "Real Data workspace is active but no recorded data is loaded. "
             "Next step: go to **Traffic Analytics -> Open datasets / Upload**, map columns, then activate replay. "

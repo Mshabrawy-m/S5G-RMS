@@ -379,6 +379,7 @@ def render() -> None:
             render_quality_report,
             render_calibration,
             render_activate,
+            render_data_source_selector,
         )
 
         st.divider()
@@ -388,6 +389,7 @@ def render() -> None:
             "This provides DEMAND only. Latency/SLA/PRB capacity/KPIs remain MODELED (simulation). "
             "Not real operator measurements; no real network control."
         )
+        render_data_source_selector()
         render_upload()
         render_mapping()
         render_cleaning_policies()

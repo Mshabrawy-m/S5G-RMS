@@ -81,13 +81,25 @@ Local: copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and f
 
 ## Real Data Mode (Slice 8)
 
-S5G-RMS can run its pipeline on **user-provided traffic-demand data** (CSV) in addition to synthetic traffic.
+S5G-RMS can run its pipeline on **recorded traffic-demand data** in addition to synthetic traffic.
+
+### Bundled real recorded sample (works out of the box)
+The **Real Data** workspace auto-loads a small deterministic bundled sample on first use (no manual download/mapping). It is recorded demand input only.
+
+- **File:** `data/samples/zenodo17815388_dataset01_nr_sample.csv` (SHA-256 verified before load).
+- **Source:** Zenodo record 17815388 / DOI `10.5281/zenodo.17815388`, file `Dataset_01.zip` / `Dataset_01_NR_1800.csv` (Dataset_01 NR 1800 MHz, 15-minute counters).
+- **Data Descriptor:** Lehoczky et al., *Performance Management Counters from Live 5G, 4G and 2G Radio Access Network*, Scientific Data (2026), DOI `10.1038/s41597-026-07723-0`.
+- **License:** CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Attribution required. The bundled file is a **modified subset** (selected sectors + contiguous time window; mapping-needed columns only; UTC timestamps; anonymised IDs preserved as provided; no imputation/synthetic values). See `data/samples/NOTICE.md` and `data/samples/SAMPLE_PROVENANCE.json`.
+- **Default calibration (explicit, visible in UI):** target peak utilization 0.75, assumed 100 PRBs/cell, spectral efficiency adjusted; demand **magnitude rescaled**, demand **shape preserved**. Not a real congestion measurement. Change it in Network Configuration / Real Data Mode.
+- The **full dataset** can still be downloaded from **Traffic Analytics -> Open datasets (recorded)** (allowlisted, license confirmation required).
+
+S5G-RMS can also run its pipeline on **user-provided traffic-demand CSVs**.
 
 **Honesty / limits (non-negotiable):**
 - User-provided data supplies **DEMAND only**.
 - Latency, SLA status, PRB capacity, throughput service, and KPIs remain **simulated/modeled** by the deterministic simulator (C = x * eta / modeled latency model).
 - The system **does not** claim real 5G network measurements and **does not** control a real network.
-- Uploaded data is used **session-only** (not persisted, not bundled). No secrets or raw rows are sent to the LLM; only aggregated/capped/labeled summaries may be used by agent tools.
+- Uploaded/downloaded data is used **session-only** (not persisted). Only the small attributed bundled sample above is committed. No secrets or raw rows are sent to the LLM; only aggregated/capped/labeled summaries may be used by agent tools.
 
 **How to use:**
 1. Open **Traffic Analytics** → *Real Data Mode (User-Provided Demand)*.

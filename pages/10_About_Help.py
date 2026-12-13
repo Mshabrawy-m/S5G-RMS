@@ -69,4 +69,25 @@ st.subheader("Limitations")
 for a in LIMITATIONS:
     st.markdown(f"- {a}")
 
+st.subheader("Bundled real recorded-demand sample (attribution)")
+st.markdown(
+    """
+The Real Data workspace includes a small deterministic bundled sample derived from:
+
+- **Data Descriptor:** Lehoczky P., Turcsany M., Krajcovicova L., Zatroch F., Kajan M., Galinski M.
+  *Performance Management Counters from Live 5G, 4G and 2G Radio Access Network.* Scientific Data (2026).
+  https://doi.org/10.1038/s41597-026-07723-0
+- **Dataset:** Zenodo record 17815388, version v1. https://doi.org/10.5281/zenodo.17815388
+- **License:** CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Attribution required.
+
+**What the sample is:** a modified subset (selected sectors/time window; mapping-needed columns only) of
+`Dataset_01.zip / Dataset_01_NR_1800.csv`. Anonymised IDs preserved as provided; timestamps UTC; no imputation/synthetic values added.
+See `data/samples/NOTICE.md` and `data/samples/SAMPLE_PROVENANCE.json` for exact provenance/SHA-256.
+
+**Honest use:** recorded demand input only. Not a live network feed, not real operator control.
+Latency/SLA/PRB capacity/KPIs in S5G-RMS remain modeled. The full dataset can still be downloaded
+from Traffic Analytics -> Open datasets (allowlisted, license confirmation required).
+"""
+)
+
 st.caption("Simulation-only. No real network actions are performed.")

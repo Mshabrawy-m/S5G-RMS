@@ -2,6 +2,14 @@
 
 Status legend: `[ ]` not started, `[~]` in progress, `[x]` done (verified), `[!]` blocked, `[?]` needs decision
 
+## Bundled real sample + auto-activation (VERIFIED 2026-12-13)
+- [x] REAL-SAMPLE-001 - `scripts/make_real_sample.py`: deterministic subset builder from Zenodo 17815388 Dataset_01 NR (cached zip or allowlisted fetch with `--accept-license`). Outputs `data/samples/zenodo17815388_dataset01_nr_sample.csv` (586 KB, 10,749 rows, 8 cells, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z), `SAMPLE_PROVENANCE.json` (both DOIs, source ZIP + sample SHA-256, selection rule, row counts, changes), `NOTICE.md` (CC BY 4.0 attribution + citations + modified-subset statement). Committed (not secrets). (Ran: `python scripts/make_real_sample.py --zip data/cache/Dataset_01.zip --accept-license`)
+- [x] REAL-SAMPLE-002 - `src/data/bundled_sample.py`: verifies sample SHA-256 against provenance, maps through the EXISTING upload/mapping path with defaults (mb_per_interval, 900 s, sector-aware id, unavailable flag+exclude, duplicate sum), applies documented default calibration (target peak utilization 0.75, 100 PRBs/cell, eta adjusted), builds replay cfg capped to `max_sim_steps` (200) while the committed CSV keeps the full 14-day window.
+- [x] REAL-SAMPLE-003 - Auto-activation: `auto_activate_bundled_real_data()` wired into `ensure_simulator`/`reset_simulator` and `require_real_data_ready()`; loads into REAL namespace only; never calls the synthetic generator (even if a preset scenario label is passed after replay is active); falls back to explicit empty state with error message on missing/corrupt sample.
+- [x] REAL-SAMPLE-004 - UI: real-workspace data source selector (Bundled sample / Open datasets / Upload CSV) with bundled provenance/citations, confirm+reset of REAL-only derived state; visible default-calibration banner; badge says bundled sample + CC BY 4.0 + attribution in NOTICE; attribution added to About & Help.
+- [x] REAL-SAMPLE-005 - Tests: `tests/test_bundled_sample.py` (10) covers SHA verify, tamper fallback, defaults+calibration, determinism, export provenance (workspace=real + both DOIs + sample SHA + calibration note), synthetic-ZIP builder (no network), REAL-only reset, no-synthetic reset guard, visible banner. `tests/test_workspace_isolation.py` auto-load tests updated. Full suite **224 passed, 0 failed, 0 skipped**.
+- [ ] REAL-SAMPLE-006 - Browser/Streamlit Cloud visual check of bundled auto-load and data-source switching (unverified/manual; needs browser).
+
 ## Realignment (Blueprint now available)
 - [x] REALIGN-001 â€” Copy blueprint to `PROJECT_BLUEPRINT.md` (repo root)
 - [x] REALIGN-002 â€” Rename/replace pages to match Blueprint Â§6.3/Â§10.1 (01 Overview, 02 Network Setup, 03 Network Slices, 04 Traffic Analytics, 05 Demand Prediction, 06 Resource Optimizer, 07 AI Control Center, 08 Simulation Lab, 09 Reports, 10 About & Help)

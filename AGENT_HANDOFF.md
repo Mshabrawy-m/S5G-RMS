@@ -7,18 +7,46 @@
 - **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
 
 ## 2. Current Phase
-- **Slice 11 P1/P2 + Real Data Mode wizard rebuild completed (PARTIAL overall)** on top of Slice 10 + surgical fixes. P1 isolation correctness, P2 Real-no-data page guards, and the stubbed `pages/04_Traffic_Analytics.py` Real Data Mode UI rebuild are verified. P3/P4 deferred. Real Zenodo download/end-to-end, browser visual review, Streamlit Cloud deploy, and live Groq API behavior remain **unverified/manual**.
+- **Bundled real sample + out-of-the-box Real Data auto-activation completed and verified (2026-12-13)** on top of Slice 11 P1/P2. The Real Data workspace no longer shows the manual-download empty state by default: it auto-loads a committed, SHA-verified CC BY 4.0 recorded sample through the existing mapping/replay path (no synthetic generator). Source switching (Bundled/Open/Upload), visible default-calibration banner, and export/provenance attribution are in place. Browser/Streamlit Cloud visual review and live Groq/network behavior remain **unverified/manual**.
 - **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`.
-- **Post-publish hardening (this session, partial):** Task 1 done (Python 3.12 consistency: runtime.txt/.python-version/README). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed - reverted unsafe partial attempt). Tasks 4-6 not completed (context limit). Task 7 LICENSE blocked (user did not choose MIT/none). Full suite: **214 passed, 0 failed, 0 skipped**.
+- **Post-publish hardening (prior session, partial):** Task 1 done (Python 3.12 consistency). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed). Tasks 4-6 not completed. Task 7 LICENSE blocked (user did not choose MIT/none).
 
 ## 3. Last verified status (project venv)
 - Venv: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe` (Python 3.12.10, torch 2.15.0+cpu installed).
-- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **214 passed in 29.52s** (0 failed, 0 skipped).
-- Targeted wizard rebuild tests: `python -m pytest -q tests/test_real_data_wizard_ui.py tests/test_remote_sources.py::test_app_open_datasets_tab_offline_error_and_license_gate` -> **4 passed**.
-- Syntax check (touched): `python -m py_compile src/ui/real_data_wizard.py pages/04_Traffic_Analytics.py` -> OK.
+- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **224 passed in 107.18s** (0 failed, 0 skipped).
+- Bundled sample: `data/samples/zenodo17815388_dataset01_nr_sample.csv` (586 KB / 599,396 bytes, 10,749 rows, 8 cells, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z, SHA-256 `0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16`).
+- Auto-load timing: bundled payload maps the first 200 timestamps (~2 days) due to the app step cap; ~4.6s per load (full 14-day committed file remains on disk).
 - Real Zenodo download/end-to-end: **unverified (needs user + internet)**.
-- Streamlit Cloud / browser visual check: **unverified (needs user)**.
+- Streamlit Cloud / browser visual check (bundled auto-load, source switching, banner): **unverified (needs user)**.
 - Live Groq API/browser behavior: **unverified (needs user key/manual)**.
+
+## 4. This session - Bundled real sample + out-of-the-box Real Data (verified 2026-12-13)
+
+### Added
+- `scripts/make_real_sample.py`: deterministic builder for a CC BY 4.0 subset of Zenodo 17815388 `Dataset_01.zip` / `Dataset_01_NR_1800.csv`. Uses cached `data/cache/Dataset_01.zip` when present, else allowlisted fetch requiring `--accept-license`. Outputs sample CSV + `SAMPLE_PROVENANCE.json` + `NOTICE.md`. Selection is documented: sectors with the fewest unavailable rows (demand+RB-util missing/zero proxy), tie-break by `cell_id`; contiguous window starting at the latest per-sector min timestamp so all selected sectors have coverage.
+- `src/data/bundled_sample.py`: SHA-256 verification of the committed sample vs provenance; mapping through the EXISTING `validate_and_map_upload` path with defaults (`mb_per_interval`, 900 s, sector-aware `cell_id_site_sector`, unavailable `flag_exclude`, duplicate `sum`); documented default calibration (`target_peak_utilization=0.75`, `assumed_total_prb_per_cell=100`, eta adjusted from `suggest_capacity_calibration`); replay cfg capped to `get_settings().max_sim_steps` (200).
+- `tests/test_bundled_sample.py` (10 tests): SHA verification; tampered copy raises; defaults + calibration; determinism; export provenance (`workspace=real`, both DOIs, sample SHA-256, calibration note); synthetic-ZIP `build_sample` (no network); REAL-only reset; REAL resets never fall back to synthetic; visible calibration banner via AppTest.
+
+### Changed
+- `src/services/simulation_service.py`: added `auto_activate_bundled_real_data()`; `ensure_simulator`/`reset_simulator` auto-load bundled sample in REAL workspace when no replay is active; REAL reset with an active replay always replays recorded data (never a synthetic preset); on failure, explicit empty state + error. Bundled info is persisted in the replay payload so later resets keep attribution/provenance.
+- `src/ui/layout.py`: `require_real_data_ready()` attempts bundled auto-load before blocking; badge shows bundled sample + CC BY 4.0 attribution-in-NOTICE suffix and a visible default-calibration warning; shows a clear error if the sample cannot be loaded.
+- `src/ui/real_data_wizard.py`: added `render_data_source_selector()` (Bundled sample / Open datasets / Upload CSV) with provenance/citations and confirm-gated REAL-only reset (`reset_state()` under active REAL workspace).
+- `pages/04_Traffic_Analytics.py`: calls `render_data_source_selector()` inside Real Data Mode (rest unchanged).
+- `pages/10_About_Help.py`: added bundled-sample attribution/citation section.
+- `tests/test_workspace_isolation.py`: no-data generation test replaced by `test_real_workspace_without_data_autoloads_bundled_sample`; all-pages AppTest renamed to `test_real_workspace_auto_loads_bundled_sample_on_pages` and asserts auto-load + `real_data_loaded True` + bundled info + untouched Simulated namespace.
+- Docs: README, TODO, CHANGELOG, ACCEPTANCE updated.
+
+### Performance note
+- Mapping the full 14-day sample (32,247 mapped rows) took ~27s; `_slice_sample_to_max_steps` now maps only the first 200 unique timestamps (~4,791 mapped rows) because replay is capped at 200 steps. Auto-load ~4.6s. The committed CSV still contains the full 14-day window (1,344 unique timestamps); provenance records `replay_steps_total_in_sample=1344`, `replay_steps_used=200`, `replay_steps_capped=true`.
+
+### Verified
+- Targeted: `pytest -q tests/test_bundled_sample.py` -> 10 passed; `pytest -q tests/test_workspace_isolation.py` -> 13 passed.
+- Full suite: **224 passed, 0 failed, 0 skipped** (107.18s).
+
+### Not completed / manual
+- Browser/Streamlit Cloud visual check of bundled auto-load, data-source switching, and calibration banner.
+- Live Zenodo download end-to-end in a browser.
+- Live Groq behavior.
 
 ## 4. This session - Slice 11 P1/P2 (verified, partial)
 

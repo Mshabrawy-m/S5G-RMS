@@ -56,29 +56,49 @@ def test_workspace_state_is_isolated():
     assert get_state("data_source_info")["source_name"] == "sample.csv"
 
 
-def test_real_workspace_without_data_does_not_generate(monkeypatch):
+def test_real_workspace_without_data_autoloads_bundled_sample(monkeypatch):
+    """Real workspace must work out of the box with bundled recorded data.
+
+    No synthetic traffic generator is used. If bundled sample is missing/corrupt,
+    the workspace falls back to explicit empty state (see tamper test).
+    """
     _setup()
     set_active_workspace("real")
 
     from src.services import simulation_service
     from src.simulation.simulator import Simulator
+    from src.simulation.traffic_generator import TrafficGenerator
 
-    called = {"run": 0}
+    called = {"run": 0, "generate": 0}
     real_run = Simulator.run
+    real_demand = TrafficGenerator.demand
 
-    def _spy(self, *args, **kwargs):
+    def _spy_run(self, *args, **kwargs):
         called["run"] += 1
         return real_run(self, *args, **kwargs)
 
-    monkeypatch.setattr(Simulator, "run", _spy)
+    def _spy_gen(self, *args, **kwargs):
+        called["generate"] += 1
+        return real_demand(self, *args, **kwargs)
+
+    monkeypatch.setattr(Simulator, "run", _spy_run)
+    monkeypatch.setattr(TrafficGenerator, "demand", _spy_gen)
     sim = simulation_service.ensure_simulator(seed=42, steps=10, scenario="Balanced Network (Demo)")
-    assert sim is None
-    assert called["run"] == 0
-    assert get_state("simulator") is None
-    assert get_state("real_data_loaded") is False
+    assert sim is not None
+    assert called["generate"] == 0  # no synthetic generator
+    assert get_state("real_data_loaded") is True
     info = get_state("data_source_info") or {}
     assert info.get("mode") == "real_recorded"
-    assert info.get("loaded") is False
+    assert info.get("loaded") is True
+    assert info.get("bundled") is True
+    prov = (info.get("provenance") or {})
+    assert prov.get("data_descriptor_doi") == "10.1038/s41597-026-07723-0"
+    assert prov.get("zenodo_record_doi") == "10.5281/zenodo.17815388"
+    assert prov.get("sample_sha256")
+    cal = prov.get("calibration") or {}
+    assert cal.get("applied") is True
+    assert cal.get("target_peak_utilization") == 0.75
+    assert "demand shape preserved" in str(cal.get("note", "")).lower()
 
 
 def test_sim_workspace_still_generates():
@@ -373,16 +393,16 @@ def test_real_workspace_widget_keys_are_namespaced():
     assert workspace_widget_key("run_btn", "sim") == "ws::sim::run_btn"
 
 
-def test_real_workspace_no_data_pages_show_empty_state_no_exception():
-    """P2: every page in Real workspace with no data shows actionable empty state, no exception, no generated traffic."""
+def test_real_workspace_auto_loads_bundled_sample_on_pages():
+    """Real workspace must work out of the box: bundled sample auto-loads, no generator, sim untouched."""
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
 
-    # pages that must be blocked in real mode with no data
-    blocked_pages = [
+    pages = [
         "pages/01_Home.py",
         "pages/02_Network_Configuration.py",
         "pages/03_Network_Slicing.py",
+        "pages/04_Traffic_Analytics.py",
         "pages/05_Prediction.py",
         "pages/06_Resource_Optimization.py",
         "pages/07_Agentic_AI_Center.py",
@@ -390,12 +410,10 @@ def test_real_workspace_no_data_pages_show_empty_state_no_exception():
         "pages/09_Reports.py",
         "pages/10_About_Help.py",
     ]
-    # page 04 is the data-loading destination and must remain usable
-    allowed_pages = ["pages/04_Traffic_Analytics.py"]
 
     ROOT = Path(__file__).resolve().parents[1]
-    for page in blocked_pages + allowed_pages:
-        at = AppTest.from_file(str(ROOT / page), default_timeout=30)
+    for page in pages:
+        at = AppTest.from_file(str(ROOT / page), default_timeout=60)
         at.session_state["__workspaces__"] = {}
         at.session_state["active_workspace"] = "real"
         # ensure real workspace exists but has no data
@@ -416,16 +434,17 @@ def test_real_workspace_no_data_pages_show_empty_state_no_exception():
             "replay_payload": None, "real_data_loaded": False,
         }
         at.run()
-        assert not at.exception, f"{page} raised in Real no-data mode: {at.exception}"
-        # no generated traffic/simulator in real workspace
+        assert not at.exception, f"{page} raised in Real autoload mode: {at.exception}"
         ws_real = at.session_state["__workspaces__"]["real"]
-        assert ws_real.get("simulator") is None, f"{page} created simulator in real no-data mode"
-        assert ws_real.get("real_data_loaded") is False
+        assert ws_real.get("simulator") is not None, f"{page} did not auto-load bundled sample"
+        assert ws_real.get("real_data_loaded") is True
+        info = ws_real.get("data_source_info") or {}
+        assert info.get("mode") == "real_recorded"
+        assert info.get("bundled") is True
+        assert info.get("loaded") is True
         # sim workspace untouched
         assert at.session_state["__workspaces__"]["sim"]["scenario_name"] == "sim-sentinel"
-        # blocked pages should show actionable next step
-        if page in blocked_pages:
-            warnings = [w.value for w in at.warning]
-            infos = [i.value for i in at.info]
-            all_msgs = "\n".join(warnings + infos)
-            assert "Traffic Analytics" in all_msgs, f"{page} missing actionable next step"
+        assert at.session_state["__workspaces__"]["sim"].get("simulator") is None
+        # honest labels visible somewhere on the page
+        all_msgs = "\n".join([m.value for m in list(at.markdown) + list(at.info) + list(at.warning) + list(at.caption)])
+        assert "modeled" in all_msgs.lower() or "not a real network" in all_msgs.lower()

@@ -153,3 +153,14 @@ Legend: **Verified** = automated test and/or direct code evidence in this sessio
 - Real Data Mode wizard on pages/04_Traffic_Analytics.py rebuilt from backend APIs/tests after stub incident (no backup existed). **Verified** by 	ests/test_real_data_wizard_ui.py and full suite **214 passed, 0 failed, 0 skipped** (project venv).
 - Open-datasets license gate/offline error path remains covered by existing AppTest.
 - Still **unverified/manual**: real Zenodo download end-to-end in browser, Streamlit Cloud deploy/browser visual check, live Groq API behavior.
+
+## 2026-12-13 addendum (bundled real sample + out-of-the-box Real Data) - VERIFIED (project venv)
+- **Bundled sample committed:** `data/samples/zenodo17815388_dataset01_nr_sample.csv` (586 KB / 599,396 bytes, 10,749 rows, 8 cells, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z, SHA-256 `0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16`), plus `SAMPLE_PROVENANCE.json` (both DOIs, source ZIP + sample SHA-256, selection rule, row counts, changes) and `NOTICE.md` (CC BY 4.0 attribution/citations/modified-subset statement). Built deterministically by `scripts/make_real_sample.py`.
+- [x] Real Data workspace auto-loads the bundled sample on first use through the existing mapping/replay path (no synthetic generator). Verified: `test_real_workspace_without_data_autoloads_bundled_sample`, `test_real_workspace_auto_loads_bundled_sample_on_pages` (all 10 pages; `real_data_loaded True`, bundled info True, Simulated namespace untouched).
+- [x] SHA-256 verified against provenance before load; tampered sample raises and falls back to explicit empty state with a clear message. Verified: `test_tampered_bundled_sample_raises`, auto-load fallback path.
+- [x] Default calibration applied visibly (target peak utilization 0.75, 100 PRBs/cell, eta adjusted; magnitude rescaled, shape preserved) and recorded in provenance/export. Verified: `test_bundled_payload_uses_defaults_and_calibration`, `test_bundled_provenance_in_export`, `test_real_workspace_badge_shows_default_calibration_banner`.
+- [x] Export contains `workspace=real`, both DOIs, sample SHA-256, calibration note. Verified: `test_bundled_provenance_in_export`.
+- [x] Source switching UI (Bundled sample / Open datasets / Upload CSV) and REAL-only reset; REAL resets never fall back to a synthetic preset while replay is active. Verified: `test_source_switch_reset_clears_only_real_namespace`, `test_real_workspace_reset_never_falls_back_to_synthetic`.
+- [x] `make_real_sample` builder logic on a synthetic ZIP, no network. Verified: `test_make_real_sample_build_sample_from_synthetic_zip`.
+- [x] Full suite: **224 passed, 0 failed, 0 skipped** (107.18s).
+- [ ] Still **unverified/manual**: browser/Streamlit Cloud visual check of bundled auto-load, data-source switching, and calibration banner; full Zenodo download in a live browser.

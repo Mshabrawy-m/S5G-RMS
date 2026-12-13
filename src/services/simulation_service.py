@@ -53,13 +53,42 @@ def get_history_df() -> pd.DataFrame:
     return sim.history_df()
 
 
-def ensure_simulator(seed: int = 42, steps: int = 48, scenario: str = "Balanced Network (Demo)"):
-    """Create simulator if missing or if config key params changed."""
-    from src.core.state_manager import get_active_workspace
-    ws = get_active_workspace()
-    replay = get_state("replay_payload")
-    # Real workspace: never fall back to synthetic generator.
-    if ws == "real" and not replay:
+def auto_activate_bundled_real_data(*, seed: int = 42) -> Optional[Simulator]:
+    """Auto-load bundled real recorded sample into REAL workspace (no synthetic generator).
+
+    Verifies sample SHA-256 against committed provenance before loading.
+    On missing/corrupt sample, leaves workspace in explicit no-data state.
+    """
+    try:
+        from src.data.bundled_sample import load_bundled_sample_payload
+
+        payload = load_bundled_sample_payload(seed=seed)
+        sim = activate_user_data_mode(
+            cfg=payload["cfg"],
+            mapped_df=payload["mapped_df"],
+            provenance=payload["provenance"],
+            policy=payload["policy"],
+            scenario_name=payload.get("scenario_name", "Real Data (Bundled Sample - Replay)"),
+            events=None,
+        )
+        # Mark as real-recorded (not generic user upload) while keeping replay active.
+        info = dict(payload.get("data_source_info") or {})
+        info.setdefault("mode", "real_recorded")
+        info.setdefault("loaded", True)
+        info.setdefault("bundled", True)
+        # Persist bundled info in the replay payload so later resets keep attribution/provenance.
+        rp = get_state("replay_payload")
+        if isinstance(rp, dict):
+            rp = dict(rp)
+            rp["data_source_info"] = info
+            set_state("replay_payload", rp)
+        set_state("data_source_info", info)
+        set_state("real_data_loaded", True)
+        set_state("real_data_autoloaded", True)
+        set_state("scenario_name", payload.get("scenario_name", "Real Data (Bundled Sample - Replay)"))
+        set_state("last_error", None)
+        return sim
+    except Exception as e:
         set_state("simulator", None)
         set_state("sim_config", None)
         set_state("sim_history_df", None)
@@ -67,8 +96,36 @@ def ensure_simulator(seed: int = 42, steps: int = 48, scenario: str = "Balanced 
         set_state("simulation_step", 0)
         set_state("simulation_running", False)
         set_state("real_data_loaded", False)
-        set_state("data_source_info", {"mode": "real_recorded", "source_name": None, "loaded": False})
-        set_state("last_error", "Real Data workspace: load recorded data in Traffic Analytics before running simulation.")
+        set_state("real_data_autoloaded", False)
+        set_state("data_source_info", {
+            "mode": "real_recorded",
+            "source_name": None,
+            "loaded": False,
+            "bundled": True,
+            "error": f"Bundled sample unavailable or invalid: {e}",
+        })
+        set_state("last_error", f"Bundled real sample could not be loaded: {e}")
+        return None
+
+
+def ensure_simulator(seed: int = 42, steps: int = 48, scenario: str = "Balanced Network (Demo)"):
+    """Create simulator if missing or if config key params changed."""
+    from src.core.state_manager import get_active_workspace
+    ws = get_active_workspace()
+    replay = get_state("replay_payload")
+    # Real workspace: never fall back to synthetic generator.
+    # Auto-load bundled recorded sample on first use (verified SHA-256).
+    if ws == "real" and not replay:
+        sim = auto_activate_bundled_real_data(seed=seed)
+        if sim is not None:
+            return sim
+        set_state("simulator", None)
+        set_state("sim_config", None)
+        set_state("sim_history_df", None)
+        set_state("sim_last_step_obs", [])
+        set_state("simulation_step", 0)
+        set_state("simulation_running", False)
+        set_state("real_data_loaded", False)
         return None
     sim = get_simulator()
     cfg = get_state("sim_config")
@@ -100,14 +157,21 @@ def reset_simulator(seed: int = 42, steps: int = 48, scenario: str = "Balanced N
     ws = get_active_workspace()
     replay = get_state("replay_payload")
     # Real workspace: never generate synthetic traffic.
+    # Auto-load bundled recorded sample when no replay payload is present.
     if ws == "real" and not replay:
+        sim = auto_activate_bundled_real_data(seed=seed)
+        if sim is not None:
+            return sim
         set_state("simulator", None)
         set_state("sim_config", None)
         set_state("sim_history_df", None)
         set_state("real_data_loaded", False)
-        set_state("data_source_info", {"mode": "real_recorded", "source_name": None, "loaded": False})
-        set_state("last_error", "Real Data workspace: load recorded data in Traffic Analytics before running simulation.")
         return None
+    # Real workspace with an active replay payload: always reset deterministically from
+    # recorded data, regardless of the caller's scenario label (never fall back to a
+    # synthetic preset in the REAL namespace).
+    if ws == "real" and replay:
+        return _activate_replay_from_payload(replay, events=events)
     # If active user-provided replay mode is selected, reset replay deterministically.
 
     if scenario == "User-Provided Data (Replay)" and replay:
