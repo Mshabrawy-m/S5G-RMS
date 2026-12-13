@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-13 - Streamlit Cloud failure hardening: cross-OS sample hash, dataclass import, CI 3.12/3.14
+
+### Fixed
+- **Bundled sample SHA-256 mismatch on Streamlit Cloud.** Root cause: `.gitattributes` `* text=auto` stored the CSV as LF in git, while `SAMPLE_PROVENANCE.json` recorded the SHA-256 of the CRLF Windows working copy. Windows computed `0952c802...7b16` (599,396 B, 10,750 CR); Cloud/Linux checked out the LF blob `bb672f7d...f8494` (588,646 B, 0 CR) and verification failed. Fix: `data/samples/* -text` disables EOL conversion; `scripts/make_real_sample.py` writes LF deterministically (`lineterminator="\n"`, provenance `newline="\n"`) and records `sample_bytes`; sample/provenance/NOTICE normalized to LF; provenance regenerated from the final committed bytes.
+- **Importlib dataclass crash (`AttributeError: 'NoneType' object has no attribute '__dict__'`).** Root cause: a module loaded with `spec_from_file_location` + `module_from_spec` + `exec_module` but never registered in `sys.modules`. With `from __future__ import annotations`, `dataclasses._is_type` resolves string annotations through `sys.modules.get(cls.__module__)`, which returns `None`. Reproduced on both CPython 3.12.10 and 3.14.3, so it is not a 3.14-only regression. The repository's only such loader (`tests/test_bundled_sample.py::_load_builder_module`) now registers the module before `exec_module` and removes it on failure.
+
+### Added
+- Regression tests: bundled sample is LF-only and its byte size matches provenance; SHA-256 of the committed `git show HEAD:<path>` blob matches provenance and the working tree (skipped outside a git checkout); a CRLF-converted copy is rejected with the clear `SHA-256 mismatch` message; unregistered vs registered importlib dataclass loading; builder loader registers in `sys.modules`; AST guard rejecting any `exec_module` helper without `sys.modules` registration (`tests/test_surgical_fixes.py`).
+
+### Changed
+- `.github/workflows/tests.yml`: CI matrix now runs Python `3.12` and `3.14` (both required to pass, `fail-fast: false`, 15-minute timeout).
+- `README.md`: 3.12 recommended for Streamlit Community Cloud Advanced settings; 3.14 measured supported; counts updated to the numbers below.
+- `src/data/bundled_sample.py`: documented that hashing is binary/raw bytes on LF-only files, never decoded text.
+
+### Verified
+- Project venv, Python 3.12.10 + CPU torch: `pytest -q` -> **230 passed, 0 failed, 0 skipped** (114.44s).
+- Clean Python 3.14.3 venv, `requirements.txt` only: `pytest -q` -> **221 passed, 1 skipped** (101.02s; torch DL module skipped because torch is not a core requirement).
+- Fresh remote clone of `b35842a` + brand-new Python 3.12.10 venv + `requirements.txt`: **221 passed, 1 skipped** (114.66s).
+- Fresh temp `git clone` verified with the app's `verify_bundled_sample()`: SHA-256 `bb672f7d...f8494`, 588,646 bytes, no CR bytes.
+- Streamlit page import via `AppTest` (`app.py`, `pages/01_Home.py`) on 3.14.3: 0 exceptions.
+- Commits: `9630be2` (sample hash/gitattributes/tests), `b35842a` (dataclass root cause + CI matrix + README).
+
 ## 2026-12-13 - Bundled real sample + out-of-the-box Real Data auto-activation (verified)
 
 ### Added
@@ -17,9 +39,9 @@
 - `README.md`: documents the bundled sample, license/attribution, default calibration, and that the full dataset remains downloadable via Open datasets.
 
 ### Bundled sample facts
-- File: 586 KB (`599,396` bytes), 10,749 rows, 8 cells.
+- File: `588,646` bytes (LF-only canonical bytes), 10,749 rows, 8 cells.
 - Time range: UTC `2023-10-06T21:45:00Z` -> `2023-10-20T21:30:00Z`.
-- Sample SHA-256: `0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16`.
+- Sample SHA-256: `bb672f7d09d2cda03b9af8e34fe0f9522ad796fc6aad0f2253f752fd871f8494`. (An earlier build recorded the CRLF working-copy hash `0952c802...`; that value was platform-dependent and was corrected in the 2026-12-13 hardening entry above.)
 - Simulation step cap: committed CSV keeps the full window (1,344 unique timestamps); replay maps the first 200 timestamps (app max) to keep auto-load fast. Recorded in provenance.
 
 ### Verified

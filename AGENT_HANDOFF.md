@@ -7,18 +7,49 @@
 - **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
 
 ## 2. Current Phase
+- **Latest (2026-12-13): Streamlit Cloud failures fixed and verified locally.** (1) Cross-OS bundled-sample SHA-256 mismatch fixed by committing samples LF-only with `data/samples/* -text` and regenerating provenance from final bytes. (2) The `AttributeError: 'NoneType' object has no attribute '__dict__'` dataclass crash was traced to importlib-executing a module without `sys.modules` registration (reproduces on 3.12 and 3.14, not 3.14-only) and fixed in the repo's only such loader. (3) CI now runs Python 3.12 and 3.14, both required to pass. Commits `9630be2`, `b35842a`. Remaining **manual**: redeploy Streamlit Community Cloud with Python 3.12 and confirm browser behavior.
 - **Bundled real sample + out-of-the-box Real Data auto-activation completed and verified (2026-12-13)** on top of Slice 11 P1/P2. The Real Data workspace no longer shows the manual-download empty state by default: it auto-loads a committed, SHA-verified CC BY 4.0 recorded sample through the existing mapping/replay path (no synthetic generator). Source switching (Bundled/Open/Upload), visible default-calibration banner, and export/provenance attribution are in place. Browser/Streamlit Cloud visual review and live Groq/network behavior remain **unverified/manual**.
-- **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`.
+- **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`; later `9c0f5c8`, `9630be2`, `b35842a`.
 - **Post-publish hardening (prior session, partial):** Task 1 done (Python 3.12 consistency). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed). Tasks 4-6 not completed. Task 7 LICENSE blocked (user did not choose MIT/none).
 
 ## 3. Last verified status (project venv)
 - Venv: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe` (Python 3.12.10, torch 2.15.0+cpu installed).
-- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **224 passed in 107.18s** (0 failed, 0 skipped).
-- Bundled sample: `data/samples/zenodo17815388_dataset01_nr_sample.csv` (586 KB / 599,396 bytes, 10,749 rows, 8 cells, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z, SHA-256 `0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16`).
+- Full suite: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q` -> **230 passed in 114.44s** (0 failed, 0 skipped).
+- Requirements-only environments (`requirements.txt`, no torch): Python 3.14.3 -> **221 passed, 1 skipped** (101.02s); fresh remote clone `b35842a` + new Python 3.12.10 venv -> **221 passed, 1 skipped** (114.66s). The single skip is the whole `tests/test_dl_forecasting.py` module (`pytest.importorskip("torch")`).
+- Bundled sample: `data/samples/zenodo17815388_dataset01_nr_sample.csv` (588,646 bytes, LF-only, 10,749 rows, 8 cells, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z, SHA-256 `bb672f7d09d2cda03b9af8e34fe0f9522ad796fc6aad0f2253f752fd871f8494`). `SAMPLE_PROVENANCE.json` records the same SHA-256 and `sample_bytes`; `git ls-files --eol data/samples/` shows `i/lf w/lf attr/-text`.
+- Clone check: fresh temp clone verified with `verify_bundled_sample()` -> same SHA, 588,646 bytes, 0 CR bytes.
 - Auto-load timing: bundled payload maps the first 200 timestamps (~2 days) due to the app step cap; ~4.6s per load (full 14-day committed file remains on disk).
 - Real Zenodo download/end-to-end: **unverified (needs user + internet)**.
 - Streamlit Cloud / browser visual check (bundled auto-load, source switching, banner): **unverified (needs user)**.
 - Live Groq API/browser behavior: **unverified (needs user key/manual)**.
+
+## 3b. This session - Streamlit Cloud hardening (verified 2026-12-13)
+
+### Root causes (evidence)
+- **Sample hash mismatch:** `.gitattributes` had `* text=auto`, so git stored the CSV LF-only while `SAMPLE_PROVENANCE.json` held the SHA-256 of the CRLF Windows working copy. Measured: working file 599,396 B / 10,750 CR / `0952c802...7b16`; committed blob 588,646 B / 0 CR / `bb672f7d...f8494`. Cloud checks out the blob and fails verification.
+- **Dataclass crash:** importlib `spec_from_file_location` + `module_from_spec` + `exec_module` without `sys.modules[spec.name] = mod`. With `from __future__ import annotations`, `dataclasses._is_type` does `sys.modules.get(cls.__module__).__dict__`; unregistered -> `None` -> `AttributeError: 'NoneType' object has no attribute '__dict__'`. Reproduced on both Python 3.12.10 and 3.14.3. The repo's only such loader was `tests/test_bundled_sample.py::_load_builder_module`.
+
+### Changed
+- `.gitattributes`: added `data/samples/* -text` (no EOL conversion; samples are hashed byte-for-byte).
+- `scripts/make_real_sample.py`: `to_csv(..., lineterminator="\n")`, provenance `write_text(..., newline="\n")`, NOTICE `newline="\n"`, and provenance now records `sample_bytes`.
+- `data/samples/`: CSV/provenance/NOTICE normalized to LF; provenance regenerated from final committed bytes (`bb672f7d...`, 588,646 B).
+- `src/data/bundled_sample.py`: documented binary/raw-byte hashing for LF-only files.
+- `tests/test_bundled_sample.py`: builder loader registers in `sys.modules` before exec and cleans up on failure; new tests for LF-only+size, committed blob SHA (skips outside a checkout), CRLF-copy rejection, and the unregistered-vs-registered dataclass mechanism.
+- `tests/test_surgical_fixes.py`: AST guard rejects `exec_module` helpers without `sys.modules` registration.
+- `.github/workflows/tests.yml`: matrix `["3.12", "3.14"]`, `fail-fast: false`, 15-minute timeout; both must pass.
+- `README.md`: 3.12 recommended for Streamlit Cloud Advanced settings; 3.14 measured; counts updated.
+
+### Verified
+- Project venv 3.12.10 + CPU torch: **230 passed** (114.44s).
+- Clean Python 3.14.3 venv (`requirements.txt` only): **221 passed, 1 skipped** (101.02s).
+- Fresh remote clone `b35842a` + new Python 3.12.10 venv (`requirements.txt` only): **221 passed, 1 skipped** (114.66s).
+- `AppTest` page import on 3.14.3 (`app.py`, `pages/01_Home.py`): 0 exceptions.
+- Temp `git clone` + `verify_bundled_sample()`: `bb672f7d...f8494`, 588,646 B, no CR.
+
+### Manual (remaining)
+1. In Streamlit Community Cloud, open the app settings -> Advanced settings -> select **Python 3.12** and redeploy (clear cache if the option is offered).
+2. Open the **Real Data** workspace; confirm the bundled sample auto-loads, the default-calibration banner is visible, and the source selector (Bundled/Open/Upload) works.
+3. Check the GitHub **Actions** tab: both `pytest (Python 3.12)` and `pytest (Python 3.14)` should be green.
 
 ## 4. This session - Bundled real sample + out-of-the-box Real Data (verified 2026-12-13)
 

@@ -13,8 +13,8 @@ Software-only graduation project that simulates 5G-inspired network slicing and 
 - Strategy comparison and multi-seed experiments (same conditions) with CSV/JSON/Markdown reports.
 
 ## Requirements
-- **Python 3.12 is the recommended runtime** (measured in the project venv with Python 3.12.10: full suite **224 passed, 0 failed, 0 skipped**).
-- **Python 3.14 is also supported** by the pinned dependencies. Measured on CPython 3.14.3: **218 passed, 1 skipped** (the optional torch DL test module is skipped because `requirements.txt` intentionally excludes torch). CI runs both 3.12 and 3.14, and both must pass.
+- **Python 3.12 is the recommended runtime** (measured in the project venv with Python 3.12.10 and optional CPU torch installed: full suite **230 passed, 0 failed, 0 skipped**).
+- **Python 3.14 is also supported** by the pinned dependencies. Measured on CPython 3.14.3 with `requirements.txt` only: **221 passed, 1 skipped** (the optional torch DL test module is skipped because `requirements.txt` intentionally excludes torch). A fresh remote clone on Python 3.12.10 with `requirements.txt` only measured the same **221 passed, 1 skipped**. CI runs both 3.12 and 3.14, and both must pass.
 - `runtime.txt` is informational (`python-3.12`). For **Streamlit Community Cloud, select Python 3.12 in Advanced settings** (recommended). If you choose 3.14, keep the pinned `requirements.txt`.
 - See `requirements.txt` for pinned compatible dependencies.
 
