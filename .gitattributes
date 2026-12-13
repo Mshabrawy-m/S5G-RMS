@@ -1,1 +1,5 @@
 * text=auto
+# Bundled data samples are hashed byte-for-byte. Disable EOL conversion so the
+# committed bytes match the SHA-256 recorded in SAMPLE_PROVENANCE.json on every OS.
+# Canonical stored form is LF-only; scripts/make_real_sample.py writes LF.
+data/samples/* -text

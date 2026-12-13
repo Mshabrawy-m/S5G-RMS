@@ -4,10 +4,12 @@ No network access: the make_real_sample builder test uses a synthetic in-memory 
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
 import shutil
+import subprocess
 from pathlib import Path
 import zipfile
 
@@ -71,6 +73,57 @@ def test_tampered_bundled_sample_raises(tmp_path):
 
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         verify_bundled_sample(tmp_path)
+
+
+def test_bundled_sample_is_stored_lf_only_and_size_matches_provenance():
+    """Canonical stored form is LF-only; no CR bytes may sneak in via git/OS conversion."""
+    sample = ROOT / "data" / "samples" / "zenodo17815388_dataset01_nr_sample.csv"
+    raw = sample.read_bytes()
+    assert b"\r" not in raw, "Bundled sample must be LF-only (found CR bytes)."
+    prov = load_bundled_provenance()
+    assert prov["sample_bytes"] == len(raw)
+    assert hashlib.sha256(raw).hexdigest() == prov["sample_sha256"]
+
+
+def test_bundled_sample_matches_committed_git_blob():
+    """Hash the committed blob (`git show HEAD:<path>`) the way Linux/Cloud checks it out."""
+    if not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout: no .git directory (source tree without history)")
+    rel = "data/samples/zenodo17815388_dataset01_nr_sample.csv"
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"HEAD:{rel}"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:  # git executable unavailable
+        pytest.skip(f"git executable unavailable: {exc}")
+    if proc.returncode != 0:
+        pytest.skip(f"cannot read committed blob from HEAD: {proc.stderr.decode('utf-8', 'replace').strip()}")
+
+    blob = proc.stdout
+    assert b"\r" not in blob, "Committed blob must be LF-only."
+    prov = load_bundled_provenance()
+    assert hashlib.sha256(blob).hexdigest() == prov["sample_sha256"]
+    # Working tree bytes must equal the committed blob (no EOL normalization drift).
+    working = (ROOT / rel).read_bytes()
+    assert working == blob
+
+
+def test_crlf_converted_copy_fails_verification_with_clear_message(tmp_path):
+    """Regression: a CRLF-converted copy (the old Cloud failure) must be rejected clearly."""
+    (tmp_path / "data" / "samples").mkdir(parents=True)
+    sample = ROOT / "data" / "samples" / "zenodo17815388_dataset01_nr_sample.csv"
+    prov = ROOT / "data" / "samples" / "SAMPLE_PROVENANCE.json"
+    target = tmp_path / "data" / "samples" / sample.name
+    target.write_bytes(sample.read_bytes().replace(b"\n", b"\r\n"))
+    shutil.copy2(prov, tmp_path / "data" / "samples" / prov.name)
+
+    with pytest.raises(ValueError) as excinfo:
+        verify_bundled_sample(tmp_path)
+    message = str(excinfo.value)
+    assert "SHA-256 mismatch" in message
+    assert "Expected" in message and "got" in message
 
 
 # ---------------------------------------------------------------------------

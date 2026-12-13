@@ -1,6 +1,7 @@
 {
   "sample_file": "zenodo17815388_dataset01_nr_sample.csv",
-  "sample_sha256": "0952c802166abc243e6333dad2f236e223216f419f4172e659878f9211de7b16",
+  "sample_sha256": "bb672f7d09d2cda03b9af8e34fe0f9522ad796fc6aad0f2253f752fd871f8494",
+  "sample_bytes": 588646,
   "sample_rows": 10749,
   "sample_cells": 8,
   "sample_time_range_utc": {

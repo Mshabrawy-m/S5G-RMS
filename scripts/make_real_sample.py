@@ -162,7 +162,7 @@ remain modeled.
 
 If you redistribute this sample, keep this notice and the citations/license.
 """
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def main() -> int:
@@ -227,12 +227,15 @@ def main() -> int:
             df = pd.read_csv(f)
 
     sample, meta = build_sample(df, max_sectors=int(args.max_sectors), days=int(args.days))
-    sample.to_csv(out_path, index=False)
+    # Canonical stored form is LF-only on every OS. pandas' default line terminator is
+    # os.linesep (CRLF on Windows), which would change the SHA-256 across platforms.
+    sample.to_csv(out_path, index=False, lineterminator="\n")
     sample_sha = sha256_file(out_path)
 
     provenance = {
         "sample_file": out_path.name,
         "sample_sha256": sample_sha,
+        "sample_bytes": out_path.stat().st_size,
         "sample_rows": meta["rows"],
         "sample_cells": meta["cells"],
         "sample_time_range_utc": {
@@ -288,7 +291,7 @@ def main() -> int:
     }
 
     prov_path = out_path.parent / "SAMPLE_PROVENANCE.json"
-    prov_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+    prov_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8", newline="\n")
     write_notice(out_path.parent / "NOTICE.md")
 
     print(f"Wrote sample: {out_path} ({out_path.stat().st_size} bytes)")

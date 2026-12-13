@@ -78,6 +78,12 @@ def bundled_notice_path(root: Optional[Path] = None) -> Path:
 
 
 def _sha256(path: Path) -> str:
+    """SHA-256 of the raw file bytes (binary mode, no newline translation).
+
+    The bundled sample is stored LF-only and committed with `-text` in `.gitattributes`
+    so its bytes are identical on Windows, Linux and Streamlit Cloud. Computing the hash
+    on text-mode/decoded content would reintroduce the CRLF-vs-LF mismatch bug.
+    """
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
