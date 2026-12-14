@@ -113,7 +113,8 @@ def _render_offline_benchmark() -> None:
     dataset = data.get("dataset") or {}
     split = data.get("split") or {}
     st.caption(
-        f"Source: {data.get('source') or path}. Date (UTC): {data.get('generated_at_utc')}. "
+        f"Benchmark file: docs/results.json. Source: {data.get('source') or path}. "
+        f"Date (UTC): {data.get('generated_at_utc')}. "
         f"Dataset provenance: {dataset.get('name') or dataset.get('source_name') or 'see dataset fields'} "
         f"(SHA-256: {dataset.get('sample_sha256') or 'n/a'}). "
         f"n_cells: {data.get('n_cells')}. n_test: {data.get('n_test')} "
