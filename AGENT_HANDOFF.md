@@ -7,11 +7,57 @@
 - **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
 
 ## 2. Current Phase
-- **Latest (2026-12-14): Real Data Prediction now forecasts the full recorded series, with honest offline DL reporting.** Previously Real-mode Prediction used replay progress (~10 steps) and reported `Insufficient data`, `random_forest: insufficient_train_rows`, `n_test=2`. It now builds series from the verified recorded payload (~1,344 steps/cell), uses a configurable chronological 80/20 holdout with identical split/n_test for all models, and shows source/n_test/train-test periods. Low-n tables warn prominently; fallback rows are labeled; MAPE is valid-only. Without torch, the exact offline banner plus a read-only `docs/results.json` benchmark section appear (generator: `scripts/benchmark_real_forecast.py`). Simulated mode is unchanged. Commits `95c40a4`, `baedfc4`, `fa95ded`, `dd10882` (pushed). Manual browser/Cloud review remains.
+- **Latest (2026-12-14, this session): MAPE is guarded with `n/a (near-zero actuals)` cells and WAPE is the scale-safe percentage metric; seasonal naive (lag 96 = previous day) is in every comparison; `docs/results.json` was regenerated from the SHA-verified bundled sample with all 7 models, mean/spread across 8 cells and identical `n_test=269`.** Details and the benchmark table are in §3a. Commits `1876cca`, `887eadc`, `9367c21` + final docs commit (pushed). Full suite: **240 passed in 125.24s**.
+- **Previous (2026-12-14): Real Data Prediction now forecasts the full recorded series, with honest offline DL reporting.** Previously Real-mode Prediction used replay progress (~10 steps) and reported `Insufficient data`, `random_forest: insufficient_train_rows`, `n_test=2`. It now builds series from the verified recorded payload (~1,344 steps/cell), uses a configurable chronological 80/20 holdout with identical split/n_test for all models, and shows source/n_test/train-test periods. Low-n tables warn prominently; fallback rows are labeled; MAPE is valid-only. Without torch, the exact offline banner plus a read-only `docs/results.json` benchmark section appear (generator: `scripts/benchmark_real_forecast.py`). Simulated mode is unchanged. Commits `95c40a4`, `baedfc4`, `fa95ded`, `dd10882` (pushed). Manual browser/Cloud review remains.
 - **2026-12-13: Streamlit Cloud failures fixed and verified locally.** (1) Cross-OS bundled-sample SHA-256 mismatch fixed by committing samples LF-only with `data/samples/* -text` and regenerating provenance from final bytes. (2) The `AttributeError: 'NoneType' object has no attribute '__dict__'` dataclass crash was traced to importlib-executing a module without `sys.modules` registration (reproduces on 3.12 and 3.14, not 3.14-only) and fixed in the repo's only such loader. (3) CI now runs Python 3.12 and 3.14, both required to pass. Commits `9630be2`, `b35842a`. Remaining **manual**: redeploy Streamlit Community Cloud with Python 3.12 and confirm browser behavior.
 - **Bundled real sample + out-of-the-box Real Data auto-activation completed and verified (2026-12-13)** on top of Slice 11 P1/P2. The Real Data workspace no longer shows the manual-download empty state by default: it auto-loads a committed, SHA-verified CC BY 4.0 recorded sample through the existing mapping/replay path (no synthetic generator). Source switching (Bundled/Open/Upload), visible default-calibration banner, and export/provenance attribution are in place. Browser/Streamlit Cloud visual review and live Groq/network behavior remain **unverified/manual**.
 - **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`; later `9c0f5c8`, `9630be2`, `b35842a`.
 - **Post-publish hardening (prior session, partial):** Task 1 done (Python 3.12 consistency). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed). Tasks 4-6 not completed. Task 7 LICENSE blocked (user did not choose MIT/none).
+
+## 3a. Latest session (2026-12-14) - MAPE/WAPE honesty, seasonal-naive baseline, regenerated benchmark
+
+### What the old `docs/results.json` contained (opened before regeneration)
+- `schema_version=1`, `generated_at_utc=2026-12-14T17:32:35Z`, `source=scripts/benchmark_real_forecast.py`, `torch_available=true`.
+- Dataset: bundled `zenodo17815388_dataset01_nr_sample.csv`, SHA-256 `bb672f7d09d2cda03b9af8e34fe0f9522ad796fc6aad0f2253f752fd871f8494`, DOIs `10.1038/s41597-026-07723-0` / `10.5281/zenodo.17815388`, CC BY 4.0, UTC 2023-10-06T21:45Z -> 2023-10-20T21:30Z. It was a real run (not placeholders): 8 cells, `n_test=269`, chronological 80/20.
+- **Stale for this task:** `models_requested` had only `last_value`, `moving_average`, `random_forest`, `hist_gradient_boosting`, `gru`, `tcn` (no `seasonal_naive`); rows had no `WAPE_%`; MAPE values were unguarded (e.g. 653.57/1190.04/4014.08/1754.57/2548.13/3110.43 %). Therefore it was regenerated, not trusted.
+
+### Changed / added
+- `src/config/settings.py`: documented MAPE guard thresholds (`prediction_mape_near_zero_fraction=0.01`, `prediction_mape_near_zero_share=0.01`) and seasonal lags (`prediction_seasonal_daily_lag=96`, `prediction_seasonal_weekly_lag=672`).
+- `src/ml/evaluation.py`: guarded `mape()`, `MAPE_NA_NEAR_ZERO`, `format_mape_display()`, `wape()` and `RegressionMetrics.wape`.
+- `src/ml/baselines.py`: `seasonal_naive_forecast()` with explicit errors and no silent fallback.
+- `src/ml/traffic_predictor.py`: seasonal baseline in `_baseline_eval` (RMSE-based best), explicit `seasonal_naive` forecast path, and in `compare_models_on_series` (same split/`n_test`); baseline metrics carry WAPE.
+- `src/ml/dl/forecasting.py`: seasonal-naive baseline on the same DL test windows, labeled fallback count, WAPE in metrics.
+- `pages/05_Prediction.py`: `seasonal_naive` in the model selector and both comparison paths; MAPE cells rendered as `n/a (near-zero actuals)`; WAPE columns everywhere.
+- `scripts/benchmark_real_forecast.py`: `--csv` with SHA-256 verification against `SAMPLE_PROVENANCE.json`, seasonal-naive model, WAPE and spread (population std, min..max) across cells, provenance path/hash stored.
+- `docs/results.json`: regenerated; `tests/`: MAPE/WAPE known arrays, seasonal-naive guards/comparisons, results.json provenance checks.
+- Docs updated: `TODO.md`, `CHANGELOG.md`, `ACCEPTANCE.md`, this handoff.
+
+### Regenerated benchmark (`docs/results.json`, 2026-12-14T18:28:55Z)
+- Source: `python scripts/benchmark_real_forecast.py --csv data/samples/zenodo17815388_dataset01_nr_sample.csv --output docs/results.json`.
+- Provenance: `csv_path=data/samples/zenodo17815388_dataset01_nr_sample.csv`, `csv_sha256=sample_sha256=bb672f7d...f8494`, `torch_available=true`, 8 cells (`Site 107|S1/S2/S3`, `Site 109|S1/S2/S3`, `Site 126|S1/S2`), identical chronological 80/20 holdout and `n_test=269` for all 7 models. MAPE skipped for every cell by the guard; WAPE is the reported percentage metric. Spread = population std across cells.
+
+| model | MAE (mean ± std) | RMSE (mean ± std) | WAPE_% (mean ± std) | n_test | status |
+|---|---:|---:|---:|---:|---|
+| last_value | 0.6833 ± 0.2680 | 1.2254 ± 0.4837 | 81.6547 ± 9.6715 | 269 | ok |
+| moving_average | 0.6631 ± 0.2731 | 1.1351 ± 0.4823 | 78.5576 ± 10.4143 | 269 | ok |
+| seasonal_naive | 0.8716 ± 0.4157 | 1.4679 ± 0.6431 | 100.1730 ± 11.9629 | 269 | ok |
+| random_forest | 0.8203 ± 0.3257 | 1.2006 ± 0.4598 | 106.1697 ± 58.5852 | 269 | ok |
+| hist_gradient_boosting | 0.6437 ± 0.2479 | 1.0618 ± 0.4327 | 77.9553 ± 16.6233 | 269 | ok |
+| gru (GRU) | 0.6489 ± 0.2444 | 1.0421 ± 0.4151 | 78.5321 ± 14.5123 | 269 | ok |
+| tcn (TCN) | 0.6876 ± 0.3116 | 1.0979 ± 0.4825 | 80.4094 ± 12.6896 | 269 | ok |
+
+- Honest reading: on this single 14-day recorded subset, seasonal naive (previous day) is **worse** than the constant last-value/moving-average baselines and all ML/DL candidates on MAE/RMSE/WAPE; GRU has the lowest mean RMSE (1.0421) and hist_gradient_boosting the lowest mean WAPE (77.96). This is not a general superiority claim; results depend on dataset/seed/budget/split.
+
+### Verified
+- Baseline full suite before changes: **236 passed in 129.31s (0:02:09)**.
+- TASK 1 targeted: `pytest -q tests/test_prediction.py tests/test_prediction_real_recorded.py` -> **18 passed in 22.57s**.
+- TASK 2 targeted: `pytest -q tests/test_prediction.py tests/test_dl_forecasting.py tests/test_prediction_real_recorded.py` -> **29 passed in 24.91s**.
+- TASK 3 targeted: `pytest -q tests/test_prediction_real_recorded.py` -> **7 passed in 22.15s**.
+- Full suite (project venv, post-change): `pytest -q` -> **240 passed in 125.24s (0:02:05)** (0 failed, 0 skipped). Baseline before changes was 236 passed in 129.31s; +4 new tests.
+- Commits pushed: `1876cca` (TASK 1), `887eadc` (TASK 2), `9367c21` (TASK 3), then final docs commit (below).
+
+### Manual (unchanged)
+- Browser/Streamlit Cloud visual check of the guarded MAPE/WAPE table, seasonal-naive rows and torch-free offline section; live Groq; real Zenodo end-to-end.
 
 ## 3. Last verified status (project venv)
 - Venv: `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe` (Python 3.12.10, torch 2.15.0+cpu installed).

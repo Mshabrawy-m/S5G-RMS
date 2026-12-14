@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-14 - Honest percentage metrics, seasonal-naive baseline, regenerated benchmark
+
+### Fixed
+- **Misleading MAPE on the Real comparison:** the unguarded rule produced 723%/1281%/9930%/3545% for `Site 107|S1`. `mape()` now skips when any `|actual| <= 1e-9`, when any `|actual| < 1%` of the median `|actual|`, or when more than 1% of actuals are below 5% of that median (thresholds configurable in `AppSettings`). The UI renders `n/a (near-zero actuals)` instead of a number and keeps the exact skip reason in `MAPE_note`.
+- **Missing scale-safe percentage metric:** added WAPE (`sum|err| / sum|actual| * 100`) to `RegressionMetrics`, per-result metrics, comparison rows, DL results and the offline benchmark table. WAPE is reported even where MAPE is skipped.
+
+### Added
+- **Seasonal-naive baseline** `seasonal_naive_forecast(history, horizon, lag=96)` (same time previous day at 15-min steps; lag 672 = previous week is documented as optional). It is included in the model selector, `_baseline_eval`, `compare_models_on_series`, the Real comparison, the DL baseline comparison and the per-result baseline table, always on the same chronological split and `n_test`. Insufficient history or `horizon > lag` raise explicit errors; evaluation fallbacks are labeled with the count.
+- `--csv` for `scripts/benchmark_real_forecast.py`: the CSV's raw bytes are SHA-256 verified against `SAMPLE_PROVENANCE.json` before any metric is computed; the path and hash are stored in `docs/results.json`.
+- Tests: known-array MAPE/WAPE guards (zeros, tiny values, normal values); seasonal-naive known values and guards; seasonal-naive presence and identical `n_test` in app/Real/DL comparisons; structural/provenance checks on the regenerated `docs/results.json`.
+
+### Changed
+- Regenerated `docs/results.json` from `data/samples/zenodo17815388_dataset01_nr_sample.csv` with all 7 models (`last_value`, `moving_average`, `seasonal_naive`, `random_forest`, `hist_gradient_boosting`, `gru`, `tcn`), 8 sectors, identical 80/20 chronological split, `n_test=269`, `torch_available=true`. Aggregated rows now include MAE/RMSE/WAPE mean plus spread (population std and min..max) across cells; MAPE is `null` for all models because the guard skips near-zero actuals.
+
+### Verified
+- Targeted: `pytest -q tests/test_prediction.py tests/test_prediction_real_recorded.py` -> 18 passed (TASK 1); `pytest -q tests/test_prediction.py tests/test_dl_forecasting.py tests/test_prediction_real_recorded.py` -> 29 passed (TASK 2); `pytest -q tests/test_prediction_real_recorded.py` -> 7 passed (TASK 3).
+- Full suite (project venv, after all changes): `pytest -q` -> **240 passed in 125.24s (0:02:05)** (0 failed, 0 skipped; baseline before changes was 236 passed).
+- Commits: `1876cca`, `887eadc`, `9367c21`, plus final docs commit (all pushed to `main`).
+
 ## 2026-12-14 - Real recorded-series forecasting + honest offline benchmark
 
 ### Fixed

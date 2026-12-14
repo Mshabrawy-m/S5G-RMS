@@ -122,13 +122,14 @@ eject / interpolate_short_gaps / drop).
 - **Prediction no longer depends on replay progress.** In Real mode, `pages/05_Prediction.py` builds each cell/aggregate series from the full recorded data payload (bundled sample: 1,344 timestamps per sector) instead of the ~10 replayed steps. Simulated mode is unchanged (history-based, with its original "Run more simulation steps" guidance).
 - User picks a cell / slice / ALL SLICES aggregate. The UI shows the series source (`recorded data`), `n_test`, train/test step periods and the selected chronological split.
 - Backtest uses a chronological train/test split (**default 80/20**, configurable on the page). All models share the same split, `n_test`, and one-step walk-forward evaluation via `compare_models_on_series`; scalers/models are fit on the train part only. Forecast horizon is capped by settings.
-- Comparisons with `n_test < prediction_min_test_points` (default **20**, documented in `src/config/settings.py`) are still shown but carry a prominent **"Too few test points ... not meaningful"** warning. Fallback rows are labeled; MAPE is shown only when mathematically valid and may be extreme with near-zero demand (prefer MAE/RMSE).
+- Comparisons with `n_test < prediction_min_test_points` (default **20**, documented in `src/config/settings.py`) are still shown but carry a prominent **"Too few test points ... not meaningful"** warning. Fallback rows are labeled. MAPE is skipped and shown as `n/a (near-zero actuals)` when actuals are zero/tiny relative to the series median; **WAPE** (`sum|err| / sum|actual|`) is the scale-safe percentage metric reported for every evaluated model (prefer WAPE/MAE/RMSE).
+- Baselines include `last_value`, `moving_average` and `seasonal_naive` (same time previous day = lag 96 at 15-min steps; optional lag 672 documented in settings). Seasonal naive is compared on the same holdout and `n_test` as every other model; no silent fallback.
 - If the recorded series is genuinely too short, a clear insufficient-data message is shown and no synthetic traffic is generated.
 
 ### Offline benchmark for deployments without PyTorch
 - When PyTorch is unavailable, the Prediction page shows: *"Deep-learning models are not available in this deployment (PyTorch not installed). Results below marked 'offline' were computed locally."*
-- A clearly labeled **read-only** section displays `docs/results.json` when present: source, generation date, dataset provenance (Zenodo DOIs, sample SHA-256), `n_cells`, `n_test`, model table (MAE/RMSE/MAPE), and disclaimers: one operator/dataset, recorded demand only (KPIs/latency/capacity modeled), no claim of DL superiority.
-- If the file is absent, the page says so and prints `python scripts/benchmark_real_forecast.py --output docs/results.json`. No numbers are fabricated. Regenerate locally with `python scripts/benchmark_real_forecast.py --output docs/results.json`.
+- A clearly labeled **read-only** section displays `docs/results.json` when present: source, generation date, dataset provenance (Zenodo DOIs, sample SHA-256, CSV path/hash), `n_cells`, `n_test`, model table (MAE/RMSE/WAPE with mean and spread across cells), and disclaimers: one operator/dataset, recorded demand only (KPIs/latency/capacity modeled), no claim of DL superiority. MAPE is `null` where the near-zero guard skips it.
+- If the file is absent, the page says so and prints `python scripts/benchmark_real_forecast.py --csv data/samples/zenodo17815388_dataset01_nr_sample.csv --output docs/results.json`. No numbers are fabricated. The `--csv` path is SHA-256 verified against `SAMPLE_PROVENANCE.json` before any metric is computed.
 
 ## Open Datasets + Live Replay (Slice 9)
 
@@ -162,7 +163,7 @@ eject / interpolate_short_gaps / drop).
 
 ## Deep Learning (Slice 10, optional)
 
-DL forecasters (GRU/TCN) are **candidates, not assumed better** than baselines/tree. They are compared on the same chronological split/horizon/metrics (MAE/RMSE; MAPE only when valid).
+DL forecasters (GRU/TCN) are **candidates, not assumed better** than baselines/tree (including seasonal naive). They are compared on the same chronological split/horizon/metrics (MAE/RMSE/WAPE; MAPE only when actuals are safely scaled).
 
 - Core app works without PyTorch.
 - Optional install: `pip install -r requirements-dl.txt` (CPU torch; tested with `torch==2.10.0` on Python 3.12/Windows).
