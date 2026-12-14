@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-14 - Real recorded-series forecasting + honest offline benchmark
+
+### Fixed
+- **Real Data Prediction used replay progress (~10 steps) instead of the recorded sample (~1,344 steps/sector)**, producing `Insufficient data`, `random_forest: insufficient_train_rows`, and `n_test=2`. The bundled payload now carries a full recorded series (`recorded_df`, 32,247 rows across 8 cells / 3 explicit slices) built with a fast vectorized helper that mirrors the upload mapping conventions; it is preserved through activation. Real-mode Prediction builds its series from this payload (generic uploads use `mapped_df`), shows the source, `n_test`, train/test periods and a configurable chronological 80/20 split. Simulated mode still uses simulator history and keeps its original guidance; Real mode never says "Run more simulation steps".
+- **Misleading table metrics:** added `prediction_min_test_points` (default 20). Low-`n_test` comparison/metric tables now warn prominently that results are not meaningful; fallback rows are marked; MAPE is rendered only when valid with an explicit near-zero caveat.
+
+### Added
+- `scripts/benchmark_real_forecast.py`: deterministic offline benchmark over all recorded cells using the app's own `compare_models_on_series` (same 80/20 chronological holdout and `n_test` for every model). Writes `docs/results.json` with source/date/dataset provenance/SHA-256, `n_cells=8`, `n_test=269`, model metrics, per-cell details and disclaimers.
+- Prediction page offline path: when torch is unavailable, shows the exact banner *"Deep-learning models are not available in this deployment (PyTorch not installed). Results below marked 'offline' were computed locally."* and a read-only `docs/results.json` section. Missing file -> clear message + generator command; no fabricated numbers.
+- Tests (`tests/test_prediction_real_recorded.py`): full recorded series in payload, default Real cell `n_test >= 20` with identical `n_test` and a trained random forest, no run-more warning, torch-absent banner/offline section, too-few-test warning, Simulated behavior unchanged, recorded-series helper precedence.
+
+### Verified
+- Project venv `E:\Graduation Projects\S5G-RMS\.venv\Scripts\python.exe -m pytest -q`: **236 passed in 119.30s (0:01:59)**.
+- Commits: `95c40a4`, `baedfc4`, `fa95ded`, `dd10882` (all pushed to `main`).
+
 ## 2026-12-13 - Streamlit Cloud failure hardening: cross-OS sample hash, dataclass import, CI 3.12/3.14
 
 ### Fixed

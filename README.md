@@ -7,13 +7,13 @@ Software-only graduation project that simulates 5G-inspired network slicing and 
 ## What it does
 - Configurable 5G-inspired simulator (cells/slices/traffic/events, deterministic seed).
 - Monitoring with rule-based congestion/SLA alerts (optional ML anomaly when enough history).
-- Traffic demand forecasting from simulation history (baselines + ML, no leakage).
+- Traffic demand forecasting: Simulated workspace uses simulator history; Real Data workspace uses the **full recorded series** (chronological holdout, baselines + ML/DL, no leakage).
 - Constraint-aware PRB optimization (Static/Equal/Rule-Based/MILP) with deterministic validation.
 - Optional Groq agentic workflow (explanation/orchestration only; no KPI/allocation invention; human approval before apply).
 - Strategy comparison and multi-seed experiments (same conditions) with CSV/JSON/Markdown reports.
 
 ## Requirements
-- **Python 3.12 is the recommended runtime** (measured in the project venv with Python 3.12.10 and optional CPU torch installed: full suite **230 passed, 0 failed, 0 skipped**).
+- **Python 3.12 is the recommended runtime** (measured in the project venv with Python 3.12.10 and optional CPU torch installed: full suite **236 passed, 0 failed, 0 skipped (119.30s)**).
 - **Python 3.14 is also supported** by the pinned dependencies. Measured on CPython 3.14.3 with `requirements.txt` only: **221 passed, 1 skipped** (the optional torch DL test module is skipped because `requirements.txt` intentionally excludes torch). A fresh remote clone on Python 3.12.10 with `requirements.txt` only measured the same **221 passed, 1 skipped**. CI runs both 3.12 and 3.14, and both must pass.
 - `runtime.txt` is informational (`python-3.12`). For **Streamlit Community Cloud, select Python 3.12 in Advanced settings** (recommended). If you choose 3.14, keep the pinned `requirements.txt`.
 - See `requirements.txt` for pinned compatible dependencies.
@@ -51,6 +51,8 @@ src/
   services/             # simulation/experiment/report/groq services
   ui/                   # layout/theme/help text
 tests/                  # pytest + Streamlit AppTest tests
+docs/results.json       # precomputed offline forecast benchmark (read-only UI display)
+scripts/benchmark_real_forecast.py  # regenerates docs/results.json locally
 data/examples/          # example CSV schema
 ```
 
@@ -115,6 +117,18 @@ eject / interpolate_short_gaps / drop).
 **Supported mapping options:** timestamp/cell_id/demand required; optional slice_type. If slice_type is missing, you must set an explicit split ratio across eMBB/URLLC/mMTC (labeled assumption, not measured). Missing-data policies are explicit; interpolated values are counted/flagged in provenance. Outliers are flagged (robust z-score), never silently removed. Hostile/formula CSV cells (=, +, -, @) are sanitized.
 
 **Provenance recorded/exported:** dataset name/source/license (user-declared), SHA-256, row count, time range, column mapping, unit conversion, resampling, missing-data policy/counts, outlier count, assumptions (slice split/calibration), replay policy. Included in JSON/Markdown report exports and shown in UI.
+
+### Prediction on the full recorded series (Real Data workspace)
+- **Prediction no longer depends on replay progress.** In Real mode, `pages/05_Prediction.py` builds each cell/aggregate series from the full recorded data payload (bundled sample: 1,344 timestamps per sector) instead of the ~10 replayed steps. Simulated mode is unchanged (history-based, with its original "Run more simulation steps" guidance).
+- User picks a cell / slice / ALL SLICES aggregate. The UI shows the series source (`recorded data`), `n_test`, train/test step periods and the selected chronological split.
+- Backtest uses a chronological train/test split (**default 80/20**, configurable on the page). All models share the same split, `n_test`, and one-step walk-forward evaluation via `compare_models_on_series`; scalers/models are fit on the train part only. Forecast horizon is capped by settings.
+- Comparisons with `n_test < prediction_min_test_points` (default **20**, documented in `src/config/settings.py`) are still shown but carry a prominent **"Too few test points ... not meaningful"** warning. Fallback rows are labeled; MAPE is shown only when mathematically valid and may be extreme with near-zero demand (prefer MAE/RMSE).
+- If the recorded series is genuinely too short, a clear insufficient-data message is shown and no synthetic traffic is generated.
+
+### Offline benchmark for deployments without PyTorch
+- When PyTorch is unavailable, the Prediction page shows: *"Deep-learning models are not available in this deployment (PyTorch not installed). Results below marked 'offline' were computed locally."*
+- A clearly labeled **read-only** section displays `docs/results.json` when present: source, generation date, dataset provenance (Zenodo DOIs, sample SHA-256), `n_cells`, `n_test`, model table (MAE/RMSE/MAPE), and disclaimers: one operator/dataset, recorded demand only (KPIs/latency/capacity modeled), no claim of DL superiority.
+- If the file is absent, the page says so and prints `python scripts/benchmark_real_forecast.py --output docs/results.json`. No numbers are fabricated. Regenerate locally with `python scripts/benchmark_real_forecast.py --output docs/results.json`.
 
 ## Open Datasets + Live Replay (Slice 9)
 

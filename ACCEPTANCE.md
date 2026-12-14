@@ -48,6 +48,14 @@ Legend: **Verified** = automated test and/or direct code evidence in this sessio
 - **Partial:** 5
 - **Missing:** 3 (all manual/external: live Groq, browser click-through, Cloud deploy)
 
+## Real recorded-series Prediction + offline benchmark (verified 2026-12-14)
+- [x] Real workspace Prediction builds cell/slice/aggregate series from the full recorded data payload (bundled: 1,344 timestamps/cell), not replay progress; UI shows source `recorded data`, `n_test`, train/test periods. Evidence: `tests/test_prediction_real_recorded.py::test_real_prediction_uses_recorded_series_and_trains_tree_model`, `test_bundled_payload_exposes_full_recorded_series`.
+- [x] Chronological 80/20 split configurable on the page; identical split/`n_test` for every model; one-step walk-forward; train-only fit/scalers via `compare_models_on_series`. Evidence: comparison rows share `n_test >= 20` on the default Real cell.
+- [x] Real mode has no "Run more simulation steps" warning; genuinely short series show a clear insufficient-data message. Simulated mode keeps its original history-based flow and warning. Evidence: `test_simulated_prediction_keeps_history_warning`, Real no-run-more assertion.
+- [x] Low-`n_test` tables are always accompanied by a prominent "Too few test points ... not meaningful" warning; MAPE only when valid; fallback rows labeled. Evidence: `test_real_prediction_warns_when_recorded_series_too_short`; `prediction_min_test_points` setting.
+- [x] Torch-absent deployments show the exact offline banner and a read-only benchmark section with provenance/date/n_cells/n_test/model table/disclaimers; missing JSON shows generator command only. Evidence: `test_torch_absent_shows_banner_and_offline_benchmark_section`, `docs/results.json`, `scripts/benchmark_real_forecast.py`.
+- [ ] Manual browser/Streamlit Cloud visual confirmation of the Real Prediction table and the torch-free banner.
+
 ## Slice 8 - Real Data Mode (verified locally, synthetic fixtures only)
 - [x] User-provided CSV can be mapped (timestamp/cell_id/demand, optional slice_type) with explicit unit conversion/timezone/resampling/missing policy; invalid/hostile CSV handled (formula cells sanitized; bad values rejected with actionable errors). (tests 	est_real_data_mode.py)
 - [x] Missing-data policies behave explicitly (reject/interpolate_short_gaps/drop) with counts; outliers flagged (robust z-score), not silently removed; no-slice column requires explicit labeled split assumption.

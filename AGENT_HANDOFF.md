@@ -7,7 +7,8 @@
 - **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
 
 ## 2. Current Phase
-- **Latest (2026-12-13): Streamlit Cloud failures fixed and verified locally.** (1) Cross-OS bundled-sample SHA-256 mismatch fixed by committing samples LF-only with `data/samples/* -text` and regenerating provenance from final bytes. (2) The `AttributeError: 'NoneType' object has no attribute '__dict__'` dataclass crash was traced to importlib-executing a module without `sys.modules` registration (reproduces on 3.12 and 3.14, not 3.14-only) and fixed in the repo's only such loader. (3) CI now runs Python 3.12 and 3.14, both required to pass. Commits `9630be2`, `b35842a`. Remaining **manual**: redeploy Streamlit Community Cloud with Python 3.12 and confirm browser behavior.
+- **Latest (2026-12-14): Real Data Prediction now forecasts the full recorded series, with honest offline DL reporting.** Previously Real-mode Prediction used replay progress (~10 steps) and reported `Insufficient data`, `random_forest: insufficient_train_rows`, `n_test=2`. It now builds series from the verified recorded payload (~1,344 steps/cell), uses a configurable chronological 80/20 holdout with identical split/n_test for all models, and shows source/n_test/train-test periods. Low-n tables warn prominently; fallback rows are labeled; MAPE is valid-only. Without torch, the exact offline banner plus a read-only `docs/results.json` benchmark section appear (generator: `scripts/benchmark_real_forecast.py`). Simulated mode is unchanged. Commits `95c40a4`, `baedfc4`, `fa95ded`, `dd10882` (pushed). Manual browser/Cloud review remains.
+- **2026-12-13: Streamlit Cloud failures fixed and verified locally.** (1) Cross-OS bundled-sample SHA-256 mismatch fixed by committing samples LF-only with `data/samples/* -text` and regenerating provenance from final bytes. (2) The `AttributeError: 'NoneType' object has no attribute '__dict__'` dataclass crash was traced to importlib-executing a module without `sys.modules` registration (reproduces on 3.12 and 3.14, not 3.14-only) and fixed in the repo's only such loader. (3) CI now runs Python 3.12 and 3.14, both required to pass. Commits `9630be2`, `b35842a`. Remaining **manual**: redeploy Streamlit Community Cloud with Python 3.12 and confirm browser behavior.
 - **Bundled real sample + out-of-the-box Real Data auto-activation completed and verified (2026-12-13)** on top of Slice 11 P1/P2. The Real Data workspace no longer shows the manual-download empty state by default: it auto-loads a committed, SHA-verified CC BY 4.0 recorded sample through the existing mapping/replay path (no synthetic generator). Source switching (Bundled/Open/Upload), visible default-calibration banner, and export/provenance attribution are in place. Browser/Streamlit Cloud visual review and live Groq/network behavior remain **unverified/manual**.
 - **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`; later `9c0f5c8`, `9630be2`, `b35842a`.
 - **Post-publish hardening (prior session, partial):** Task 1 done (Python 3.12 consistency). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed). Tasks 4-6 not completed. Task 7 LICENSE blocked (user did not choose MIT/none).
@@ -50,6 +51,25 @@
 1. In Streamlit Community Cloud, open the app settings -> Advanced settings -> select **Python 3.12** and redeploy (clear cache if the option is offered).
 2. Open the **Real Data** workspace; confirm the bundled sample auto-loads, the default-calibration banner is visible, and the source selector (Bundled/Open/Upload) works.
 3. Check the GitHub **Actions** tab: both `pytest (Python 3.12)` and `pytest (Python 3.14)` should be green.
+
+## 3c. This session - Real recorded-series forecasting + offline benchmark (verified 2026-12-14)
+
+### Changed / added
+- `src/data/bundled_sample.py`: `build_recorded_series_from_sample()` (fast vectorized; same UTC-step, cell id, MB/interval -> Mbps, explicit 3-slice assumptions as the mapping path). `load_bundled_sample_payload()` attaches `recorded_df` (32,247 rows; 1,344 steps; 8 cells) and provenance fields; replay `mapped_df` remains capped at 200 timestamps for fast activation.
+- `src/services/simulation_service.py`: `activate_user_data_mode(..., recorded_df=...)` preserves the full frame; `get_recorded_series_df()` returns `recorded_df` (or generic upload `mapped_df`) and never replay history.
+- `src/ml/traffic_predictor.py`: optional `test_fraction`/`source_label` passthrough for `predict_series` (included in cache key) and `test_fraction` for `compare_models_on_series`; Real-mode limitation text truthfully says recorded demand.
+- `pages/05_Prediction.py`: Real branch uses recorded payload, shows source/n_test/train-test periods, 80/20 configurable split, no run-more warning, clear short-series message; Simulated branch unchanged. Added `prediction_min_test_points` warning (setting default 20), FALLBACK row marker, valid-only MAPE with near-zero caveat. Added torch-absent banner and read-only offline benchmark section (missing JSON -> generator command, no fabricated numbers).
+- `scripts/benchmark_real_forecast.py` + `docs/results.json`: deterministic 8-cell benchmark (n_test=269 per cell) using the app evaluator; includes provenance, DOIs, SHA-256, model metrics, per-cell rows, disclaimers.
+- `tests/test_prediction_real_recorded.py`: 6 new regressions (recorded source, tree training/same n_test/no run-more, torch banner/offline section, low-n warning, Simulated unchanged, helper precedence).
+
+### Verified
+- Targeted: `pytest -q tests/test_prediction_real_recorded.py` -> 6 passed; prediction/bundled/workspace/interaction subset -> 46 passed.
+- Full suite: **236 passed in 119.30s (0:01:59)** (project venv, torch installed).
+- Benchmark regeneration: `python scripts/benchmark_real_forecast.py --output docs/results.json --max-epochs 12 --max-seconds 6` -> `n_cells=8, n_test=269, torch=True`; RF/GRU/TCN/baselines all `status=ok`.
+
+### Manual (remaining)
+- Browser/Streamlit Cloud visual check of the Real comparison table and the offline banner on a torch-free deployment.
+- Live Groq / real Zenodo end-to-end (unchanged from previous sessions).
 
 ## 4. This session - Bundled real sample + out-of-the-box Real Data (verified 2026-12-13)
 

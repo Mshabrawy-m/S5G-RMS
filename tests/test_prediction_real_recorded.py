@@ -167,12 +167,17 @@ def test_simulated_prediction_keeps_history_warning():
 
 
 def test_recorded_series_helper_prefers_recorded_frame():
-    st.session_state.clear()
-    init_state()
-    set_active_workspace("real")
-    recorded = pd.DataFrame({"step": [0, 1], "cell_id": ["c", "c"], "slice_type": ["eMBB", "eMBB"], "demand_mbps": [1.0, 2.0]})
-    mapped = pd.DataFrame({"step": [0], "cell_id": ["c"], "slice_type": ["eMBB"], "demand_mbps": [1.0]})
-    set_state("replay_payload", {"mapped_df": mapped, "recorded_df": recorded})
     from src.services.simulation_service import get_recorded_series_df
 
-    pd.testing.assert_frame_equal(get_recorded_series_df(), recorded)
+    st.session_state.clear()
+    init_state()
+    try:
+        set_active_workspace("real")
+        recorded = pd.DataFrame({"step": [0, 1], "cell_id": ["c", "c"], "slice_type": ["eMBB", "eMBB"], "demand_mbps": [1.0, 2.0]})
+        mapped = pd.DataFrame({"step": [0], "cell_id": ["c"], "slice_type": ["eMBB"], "demand_mbps": [1.0]})
+        set_state("replay_payload", {"mapped_df": mapped, "recorded_df": recorded})
+        pd.testing.assert_frame_equal(get_recorded_series_df(), recorded)
+    finally:
+        # Never leave a partial replay payload for later tests that rely on a clean session.
+        st.session_state.clear()
+        init_state()
