@@ -78,6 +78,28 @@ def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_b
     return cmp_df, {}
 
 
+def _prepare_comparison_table(records: list[dict], *, settings) -> tuple[pd.DataFrame, int]:
+    """Render the low-n warning before the table and label fallback rows explicitly."""
+    show = pd.DataFrame(records)
+    n_tests = [int(r.get("n_test") or 0) for r in records]
+    n_test = max(n_tests) if n_tests else 0
+    minimum = int(settings.prediction_min_test_points)
+    if n_test < minimum:
+        st.warning(
+            f"Too few test points: n_test={n_test} < {minimum}. This comparison is NOT meaningful; "
+            "do not rely on these metrics. Use a longer recorded series (or a smaller test split only with caution).",
+            icon=":material/warning:",
+        )
+    if not show.empty:
+        show["result"] = show.apply(
+            lambda r: "FALLBACK"
+            if bool(r.get("fallback")) or str(r.get("status") or "") not in {"ok", ""}
+            else "ok",
+            axis=1,
+        )
+    return show, n_test
+
+
 def render() -> None:
     init_state()
     setup_page("Demand Prediction")
@@ -262,9 +284,7 @@ def render() -> None:
     cmp_records = get_state("last_model_comparison_df")
     if cmp_records:
         st.subheader("Model comparison (same series / same holdout / same n_test)")
-        cmp_show = pd.DataFrame(cmp_records)
-        n_tests = [int(r.get("n_test") or 0) for r in cmp_records]
-        n_test = max(n_tests) if n_tests else 0
+        cmp_show, n_test = _prepare_comparison_table(cmp_records, settings=settings)
         cmp_source = str(get_state("last_model_comparison_source") or source_label)
         cmp_fraction = float(get_state("last_model_comparison_test_fraction") or test_fraction)
         period_row = next((r for r in cmp_records if r.get("train_start") is not None), {})
@@ -277,7 +297,11 @@ def render() -> None:
             "All rows use the same holdout and n_test (one-step walk-forward). DL is not assumed better; losses are reported honestly."
         )
         st.dataframe(cmp_show, width="stretch", hide_index=True)
-        st.caption("MAE/RMSE/MAPE are reported only where the model produced evaluation metrics. Fallbacks are labeled. MAPE is skipped when undefined.")
+        st.caption(
+            "MAE/RMSE/MAPE are reported only where the model produced evaluation metrics. "
+            "Fallback rows are marked FALLBACK in the `result` column (`status`/`fallback` explain why). "
+            "MAPE is shown only when mathematically valid (`MAPE_note` explains skips); with near-zero demand it can be extremely large, so prefer MAE/RMSE."
+        )
 
     res = get_state("last_forecast_result")
     if res is None:
@@ -319,19 +343,36 @@ def render() -> None:
             "model": res.model_name,
             "MAE": res.metrics.get("mae"),
             "RMSE": res.metrics.get("rmse"),
-            "MAPE_%": res.metrics.get("mape"),
+            "MAPE_%": res.metrics.get("mape") if res.metrics.get("mape_skipped_reason") is None else None,
             "MAPE_note": res.metrics.get("mape_skipped_reason") or "ok",
             "n_test": res.metrics.get("n_test"),
         }])
+        metrics_n = int(res.metrics.get("n_test") or 0)
+        if metrics_n < int(settings.prediction_min_test_points):
+            st.warning(
+                f"Too few test points: n_test={metrics_n} < {settings.prediction_min_test_points}. "
+                "These metrics are NOT meaningful.",
+                icon=":material/warning:",
+            )
         st.dataframe(metrics_df, width="stretch", hide_index=True)
+        st.caption("MAPE is shown only when valid; it can be extreme for near-zero demand. Prefer MAE/RMSE.")
         if res.baseline_comparison:
             bc = res.baseline_comparison
             rows = []
             for name in ["moving_average", "last_value"]:
                 m = bc.get(name, {})
                 if m:
-                    rows.append({"model": name, "MAE": m.get("mae"), "RMSE": m.get("rmse"), "MAPE_%": m.get("mape"), "MAPE_note": m.get("mape_skipped_reason") or "ok", "n_test": m.get("n")})
-            rows.append({"model": res.model_name, "MAE": res.metrics.get("mae"), "RMSE": res.metrics.get("rmse"), "MAPE_%": res.metrics.get("mape"), "MAPE_note": res.metrics.get("mape_skipped_reason") or "ok", "n_test": res.metrics.get("n_test")})
+                    rows.append({"model": name, "MAE": m.get("mae"), "RMSE": m.get("rmse"),
+                                 "MAPE_%": m.get("mape") if m.get("mape_skipped_reason") is None else None,
+                                 "MAPE_note": m.get("mape_skipped_reason") or "ok", "n_test": m.get("n")})
+            rows.append({"model": res.model_name, "MAE": res.metrics.get("mae"), "RMSE": res.metrics.get("rmse"),
+                         "MAPE_%": res.metrics.get("mape") if res.metrics.get("mape_skipped_reason") is None else None,
+                         "MAPE_note": res.metrics.get("mape_skipped_reason") or "ok", "n_test": res.metrics.get("n_test")})
+            if any(int(r.get("n_test") or 0) < int(settings.prediction_min_test_points) for r in rows):
+                st.warning(
+                    f"Too few test points (< {settings.prediction_min_test_points}); baseline comparison is NOT meaningful.",
+                    icon=":material/warning:",
+                )
             cmp_df = pd.DataFrame(rows)
             st.dataframe(cmp_df, width="stretch", hide_index=True)
             st.caption("Baseline vs model comparison on the same chronological evaluation split (simulation history).")

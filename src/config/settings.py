@@ -53,6 +53,7 @@ class AppSettings:
     prediction_default_horizon: int = 5
     prediction_max_horizon: int = 20
     prediction_test_fraction: float = 0.25  # chronological holdout fraction
+    prediction_min_test_points: int = 20  # below this, comparison tables are labeled "not meaningful"
     prediction_random_state: int = 42
 
     # CSV upload guardrails (Streamlit Cloud friendly)
