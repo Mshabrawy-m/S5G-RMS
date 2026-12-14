@@ -1,6 +1,7 @@
 """Demand Prediction page - S5G-RMS."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -78,6 +79,61 @@ def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_b
     return cmp_df, {}
 
 
+def _torch_available() -> bool:
+    """Lazy check so deployments without torch render the offline-banner path."""
+    try:
+        from src.ml.dl.forecasting import torch_available
+        return bool(torch_available())
+    except Exception:
+        return False
+
+
+def _benchmark_path() -> Path:
+    return Path(__file__).resolve().parents[1] / "docs" / "results.json"
+
+
+def _render_offline_benchmark() -> None:
+    """Read-only display of a locally generated benchmark; never fabricate numbers."""
+    st.subheader("Offline benchmark (precomputed, read-only)")
+    path = _benchmark_path()
+    if not path.exists():
+        st.info(
+            "No precomputed benchmark found at `docs/results.json`. No numbers are shown. "
+            "Generate it locally on a machine with the required dependencies:"
+        )
+        st.code("python scripts/benchmark_real_forecast.py --output docs/results.json", language="bash")
+        st.caption("The generated file is committed with the source/dataset provenance and is displayed here read-only.")
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        st.error(f"Could not read {path}: {exc}. No benchmark numbers are shown.")
+        return
+
+    dataset = data.get("dataset") or {}
+    split = data.get("split") or {}
+    st.caption(
+        f"Source: {data.get('source') or path}. Date (UTC): {data.get('generated_at_utc')}. "
+        f"Dataset provenance: {dataset.get('name') or dataset.get('source_name') or 'see dataset fields'} "
+        f"(SHA-256: {dataset.get('sample_sha256') or 'n/a'}). "
+        f"n_cells: {data.get('n_cells')}. n_test: {data.get('n_test')} "
+        f"(per-cell chronological holdout {split.get('test_fraction')})."
+    )
+    models = data.get("models") or []
+    if not models:
+        st.info("The benchmark file contains no model results; no numbers are displayed.")
+    else:
+        show = pd.DataFrame(models).copy()
+        show.insert(0, "source", "offline")
+        st.dataframe(show, width="stretch", hide_index=True)
+        st.caption(
+            "Read-only precomputed results marked 'offline'; not live app evaluations. MAPE is shown only where valid "
+            "and can be extreme for near-zero demand; prefer MAE/RMSE."
+        )
+    for note in (data.get("disclaimers") or []):
+        st.caption(f"- {note}")
+
+
 def _prepare_comparison_table(records: list[dict], *, settings) -> tuple[pd.DataFrame, int]:
     """Render the low-n warning before the table and label fallback rows explicitly."""
     show = pd.DataFrame(records)
@@ -112,6 +168,15 @@ def render() -> None:
         if is_real else "Forecast simulated traffic demand from simulator history only (no real data).",
     )
     data_source_badge()
+
+    dl_ok = _torch_available()
+    if not dl_ok:
+        st.warning(
+            "Deep-learning models are not available in this deployment (PyTorch not installed). "
+            "Results below marked 'offline' were computed locally.",
+            icon=":material/warning:",
+        )
+        _render_offline_benchmark()
 
     settings = get_settings()
     is_real = get_active_workspace() == "real"
@@ -268,8 +333,12 @@ def render() -> None:
 
     if compare_clicked:
         with st.spinner("Running model comparison on the same series/horizon (capped)..."):
+            available_models = (
+                ["last_value", "moving_average", "random_forest", "hist_gradient_boosting"]
+                if is_real and not dl_ok else None
+            )
             cmp_df, cmp_results = _comparison_rows(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, window=int(window), dl_budget=dl_budget,
-                                                   test_fraction=test_fraction)
+                                                   test_fraction=test_fraction, models=available_models)
         set_state("last_model_comparison_df", cmp_df.to_dict("records"))
         set_state("last_model_comparison_target", target_label)
         set_state("last_model_comparison_source", source_label)
