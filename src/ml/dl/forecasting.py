@@ -388,6 +388,7 @@ def train_dl_on_series(
         history_values=history_values,
         metrics={
             "mae": metrics.mae, "rmse": metrics.rmse, "mape": metrics.mape,
+            "wape": metrics.wape,
             "n_test": metrics.n, "mape_skipped_reason": metrics.mape_skipped_reason,
         },
         baseline_comparison=baseline_cmp,

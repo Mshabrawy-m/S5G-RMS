@@ -11,6 +11,7 @@ import streamlit as st
 
 from src.config.settings import get_settings
 from src.core.state_manager import get_active_workspace, get_state, init_state, set_state
+from src.ml.evaluation import format_mape_display
 from src.ml.traffic_predictor import (
     clear_forecast_cache,
     compare_models_on_series,
@@ -124,15 +125,25 @@ def _render_offline_benchmark() -> None:
     if not models:
         st.info("The benchmark file contains no model results; no numbers are displayed.")
     else:
-        show = pd.DataFrame(models).copy()
+        show = _display_mape(pd.DataFrame(models).copy())
         show.insert(0, "source", "offline")
         st.dataframe(show, width="stretch", hide_index=True)
         st.caption(
-            "Read-only precomputed results marked 'offline'; not live app evaluations. MAPE is shown only where valid "
-            "and can be extreme for near-zero demand; prefer MAE/RMSE."
+            "Read-only precomputed results marked 'offline'; not live app evaluations. MAPE is 'n/a (near-zero actuals)' "
+            "when the guard skips it; WAPE is the scale-safe percentage metric. Prefer WAPE/MAE/RMSE."
         )
     for note in (data.get("disclaimers") or []):
         st.caption(f"- {note}")
+
+
+def _display_mape(show: pd.DataFrame) -> pd.DataFrame:
+    """Replace skipped MAPE numbers with an explicit, human-readable n/a cell."""
+    if show.empty or "MAPE_%" not in show.columns:
+        return show
+    out = show.copy()
+    notes = out["MAPE_note"].tolist() if "MAPE_note" in out.columns else [None] * len(out)
+    out["MAPE_%"] = [format_mape_display(v, note) for v, note in zip(out["MAPE_%"], notes)]
+    return out
 
 
 def _prepare_comparison_table(records: list[dict], *, settings) -> tuple[pd.DataFrame, int]:
@@ -366,11 +377,11 @@ def render() -> None:
             f"chronological train/test. n_test: {n_test}. Train period: {train_period}. Test period: {test_period}. "
             "All rows use the same holdout and n_test (one-step walk-forward). DL is not assumed better; losses are reported honestly."
         )
-        st.dataframe(cmp_show, width="stretch", hide_index=True)
+        st.dataframe(_display_mape(cmp_show), width="stretch", hide_index=True)
         st.caption(
-            "MAE/RMSE/MAPE are reported only where the model produced evaluation metrics. "
-            "Fallback rows are marked FALLBACK in the `result` column (`status`/`fallback` explain why). "
-            "MAPE is shown only when mathematically valid (`MAPE_note` explains skips); with near-zero demand it can be extremely large, so prefer MAE/RMSE."
+            "MAE/RMSE/WAPE are reported for every evaluated model. Fallback rows are marked FALLBACK in the `result` "
+            "column (`status`/`fallback` explain why). MAPE is shown only when actuals are safely scaled; skipped cells "
+            "display `n/a (near-zero actuals)` and `MAPE_note` gives the exact reason. Prefer WAPE/MAE/RMSE."
         )
 
     res = get_state("last_forecast_result")
@@ -413,7 +424,8 @@ def render() -> None:
             "model": res.model_name,
             "MAE": res.metrics.get("mae"),
             "RMSE": res.metrics.get("rmse"),
-            "MAPE_%": res.metrics.get("mape") if res.metrics.get("mape_skipped_reason") is None else None,
+            "WAPE_%": res.metrics.get("wape"),
+            "MAPE_%": res.metrics.get("mape"),
             "MAPE_note": res.metrics.get("mape_skipped_reason") or "ok",
             "n_test": res.metrics.get("n_test"),
         }])
@@ -424,8 +436,11 @@ def render() -> None:
                 "These metrics are NOT meaningful.",
                 icon=":material/warning:",
             )
-        st.dataframe(metrics_df, width="stretch", hide_index=True)
-        st.caption("MAPE is shown only when valid; it can be extreme for near-zero demand. Prefer MAE/RMSE.")
+        st.dataframe(_display_mape(metrics_df), width="stretch", hide_index=True)
+        st.caption(
+            "WAPE is the scale-safe percentage metric. MAPE is `n/a (near-zero actuals)` when skipped; "
+            "prefer WAPE/MAE/RMSE."
+        )
         if res.baseline_comparison:
             bc = res.baseline_comparison
             rows = []
@@ -433,10 +448,12 @@ def render() -> None:
                 m = bc.get(name, {})
                 if m:
                     rows.append({"model": name, "MAE": m.get("mae"), "RMSE": m.get("rmse"),
-                                 "MAPE_%": m.get("mape") if m.get("mape_skipped_reason") is None else None,
+                                 "WAPE_%": m.get("wape"),
+                                 "MAPE_%": m.get("mape"),
                                  "MAPE_note": m.get("mape_skipped_reason") or "ok", "n_test": m.get("n")})
             rows.append({"model": res.model_name, "MAE": res.metrics.get("mae"), "RMSE": res.metrics.get("rmse"),
-                         "MAPE_%": res.metrics.get("mape") if res.metrics.get("mape_skipped_reason") is None else None,
+                         "WAPE_%": res.metrics.get("wape"),
+                         "MAPE_%": res.metrics.get("mape"),
                          "MAPE_note": res.metrics.get("mape_skipped_reason") or "ok", "n_test": res.metrics.get("n_test")})
             if any(int(r.get("n_test") or 0) < int(settings.prediction_min_test_points) for r in rows):
                 st.warning(
@@ -444,8 +461,11 @@ def render() -> None:
                     icon=":material/warning:",
                 )
             cmp_df = pd.DataFrame(rows)
-            st.dataframe(cmp_df, width="stretch", hide_index=True)
-            st.caption("Baseline vs model comparison on the same chronological evaluation split (simulation history).")
+            st.dataframe(_display_mape(cmp_df), width="stretch", hide_index=True)
+            st.caption(
+                "Baseline vs model comparison on the same chronological evaluation split. "
+                "MAPE skipped cells show `n/a (near-zero actuals)`; use WAPE/MAE/RMSE."
+            )
 
     # Training data summary
     st.subheader("Training / Evaluation Summary")

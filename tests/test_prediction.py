@@ -6,7 +6,16 @@ import pandas as pd
 
 from src.config.settings import AppSettings
 from src.ml.baselines import last_value_forecast, moving_average_forecast
-from src.ml.evaluation import chronological_split_indices, compute_metrics, mae, mape, rmse
+from src.ml.evaluation import (
+    MAPE_NA_NEAR_ZERO,
+    chronological_split_indices,
+    compute_metrics,
+    format_mape_display,
+    mae,
+    mape,
+    rmse,
+    wape,
+)
 from src.ml.traffic_predictor import build_supervised, forecast_cell_slice, predict_series
 from src.optimization.allocation_solver import optimize_allocation
 from src.optimization.allocation_validator import validate_allocation_for_config
@@ -38,6 +47,29 @@ def test_metrics_known_arrays_and_mape_zero_skip():
     m2, reason2 = mape([0.0, 1.0], [0.0, 2.0])
     assert m2 is None
     assert reason2 and "zero" in reason2.lower()
+
+
+def test_mape_guard_near_zero_and_wape_known_arrays():
+    # Zeros: old rule already skipped, and the UI cell is explicit.
+    value, reason = mape([0.0, 1.0, 2.0], [0.0, 1.1, 2.2])
+    assert value is None and reason and "zero" in reason.lower()
+    assert format_mape_display(value, reason) == MAPE_NA_NEAR_ZERO
+
+    # Tiny values relative to the median: mathematically finite but distorted MAPE
+    # must be skipped, with the same explicit UI cell.
+    value, reason = mape([1e-4, 10.0, 10.0], [1.0, 10.0, 10.0])
+    assert value is None and reason and "near-zero" in reason.lower()
+    assert format_mape_display(value, reason) == MAPE_NA_NEAR_ZERO
+
+    # Normal-scale values: MAPE remains available and renders as a number.
+    value, reason = mape([10.0, 12.0, 11.0], [10.0, 11.0, 11.0])
+    assert value is not None and reason is None
+    assert format_mape_display(value, reason) == f"{value:.4f}"
+
+    # WAPE is scale-safe: denominator is the sum of actuals, not each tiny actual.
+    assert np.isclose(wape([1.0, 2.0, 3.0], [1.0, 1.0, 5.0]), 50.0)
+    assert np.isclose(wape([1e-4, 10.0, 10.0], [1.0, 10.0, 10.0]), (1.0 - 1e-4) / 20.0001 * 100.0)
+    assert wape([0.0, 0.0], [1.0, 1.0]) is None
 
 
 def test_chronological_split_no_shuffle():

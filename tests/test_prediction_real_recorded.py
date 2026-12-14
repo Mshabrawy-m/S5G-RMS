@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.core.state_manager import init_state, set_active_workspace, set_state
 from src.data.bundled_sample import load_bundled_sample_payload
+from src.ml.evaluation import MAPE_NA_NEAR_ZERO
 from src.simulation.data_replay import ReplayPolicy
 from src.simulation.presets import balanced_config
 
@@ -103,6 +104,12 @@ def test_real_prediction_uses_recorded_series_and_trains_tree_model(monkeypatch)
     assert len({int(r["n_test"]) for r in records if int(r.get("n_test") or 0) > 0}) == 1
     assert "recorded data" in _messages(at).lower()
     assert "n_test" in _messages(at).lower()
+    assert "WAPE_%" in rf, rf
+    shown = [
+        df.value for df in at.dataframe
+        if hasattr(df.value, "columns") and "MAPE_%" in df.value.columns
+    ]
+    assert shown and any((frame["MAPE_%"] == MAPE_NA_NEAR_ZERO).any() for frame in shown)
 
 
 def test_torch_absent_shows_banner_and_offline_benchmark_section(monkeypatch):

@@ -500,6 +500,7 @@ def _predict_series_impl(
             "mae": metrics.mae,
             "rmse": metrics.rmse,
             "mape": metrics.mape,
+            "wape": metrics.wape,
             "n_test": metrics.n,
             "mape_skipped_reason": metrics.mape_skipped_reason,
         },
@@ -568,7 +569,7 @@ def compare_models_on_series(
     test_n = min(test_n, max(0, n - 8))  # leave minimum train
     if n < 10 or test_n < 2:
         for m in models:
-            rows.append({"model": m, "status": "insufficient_history", "MAE": None, "RMSE": None, "MAPE_%": None, "MAPE_note": "no eval", "n_test": 0, "fallback": True, "note": f"Need >=10 points and >=2 test points; got n={n}."})
+            rows.append({"model": m, "status": "insufficient_history", "MAE": None, "RMSE": None, "MAPE_%": None, "WAPE_%": None, "MAPE_note": "no eval", "n_test": 0, "fallback": True, "note": f"Need >=10 points and >=2 test points; got n={n}."})
         return pd.DataFrame(rows)
 
     train = d.iloc[: n - test_n].copy()
@@ -586,6 +587,7 @@ def compare_models_on_series(
             "MAE": None if met is None else met.mae,
             "RMSE": None if met is None else met.rmse,
             "MAPE_%": None if met is None else met.mape,
+            "WAPE_%": None if met is None else met.wape,
             "MAPE_note": (met.mape_skipped_reason if met and met.mape_skipped_reason else ("ok" if met else "no eval")),
             "n_test": n_test if met is not None else 0,
             "fallback": bool(fallback),

@@ -54,6 +54,12 @@ class AppSettings:
     prediction_max_horizon: int = 20
     prediction_test_fraction: float = 0.25  # chronological holdout fraction
     prediction_min_test_points: int = 20  # below this, comparison tables are labeled "not meaningful"
+    # MAPE is scale-sensitive: skip it when the denominator is effectively zero relative
+    # to the series scale. WAPE is the scale-safe percentage metric used instead.
+    prediction_mape_near_zero_fraction: float = 0.01  # any |actual| < 1% of median|actual| => skip MAPE
+    prediction_mape_near_zero_share: float = 0.01  # >1% of actuals < 5% of median|actual| => skip MAPE
+    prediction_seasonal_daily_lag: int = 96  # 15-min steps: same time previous day
+    prediction_seasonal_weekly_lag: int = 672  # optional: same time previous week
     prediction_random_state: int = 42
 
     # CSV upload guardrails (Streamlit Cloud friendly)
