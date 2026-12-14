@@ -97,6 +97,7 @@ def test_real_prediction_uses_recorded_series_and_trains_tree_model(monkeypatch)
     records = at.session_state["__workspaces__"]["real"]["last_model_comparison_df"]
     assert records, "No comparison rows stored"
     by_model = {r["model"]: r for r in records}
+    assert "seasonal_naive" in by_model, by_model
     rf = by_model["random_forest"]
     assert rf["status"] == "ok", rf
     assert rf["fallback"] is False

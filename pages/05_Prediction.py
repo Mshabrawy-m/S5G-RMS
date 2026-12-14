@@ -72,7 +72,7 @@ def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_b
                      test_fraction=None, models=None):
     """Compare models on the same chronological holdout (identical split/horizon/n_test)."""
     series, target = _series_for_target(df, cell_id=cell_id, slice_type=slice_type)
-    comparison_models = models or ["last_value", "moving_average", "random_forest", "gru", "tcn"]
+    comparison_models = models or ["last_value", "moving_average", "seasonal_naive", "random_forest", "gru", "tcn"]
     cmp_df = compare_models_on_series(
         series, target=target, settings=settings, window=int(window), dl_budget=dl_budget,
         models=comparison_models, test_fraction=test_fraction,
@@ -256,8 +256,8 @@ def render() -> None:
         horizon = st.slider("Forecast horizon (steps)", min_value=1, max_value=int(settings.prediction_max_horizon),
                             value=int(settings.prediction_default_horizon))
     with col_c:
-        model_name = st.selectbox("Model", ["random_forest", "hist_gradient_boosting", "gru", "tcn", "moving_average", "last_value"],
-                                  help="GRU/TCN require PyTorch (requirements-dl.txt). If unavailable/failing, app falls back to baseline with a labeled reason.")
+        model_name = st.selectbox("Model", ["random_forest", "hist_gradient_boosting", "gru", "tcn", "seasonal_naive", "moving_average", "last_value"],
+                                  help="seasonal_naive = same time previous day (lag 96 at 15-min steps). GRU/TCN require PyTorch (requirements-dl.txt); if unavailable/failing the app falls back to a baseline with a labeled reason.")
     with col_d:
         window = st.number_input("Baseline window (MA)", min_value=1, max_value=20, value=3)
 
@@ -346,7 +346,7 @@ def render() -> None:
     if compare_clicked:
         with st.spinner("Running model comparison on the same series/horizon (capped)..."):
             available_models = (
-                ["last_value", "moving_average", "random_forest", "hist_gradient_boosting"]
+                ["last_value", "moving_average", "seasonal_naive", "random_forest", "hist_gradient_boosting"]
                 if is_real and not dl_ok else None
             )
             cmp_df, cmp_results = _comparison_rows(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, window=int(window), dl_budget=dl_budget,
@@ -444,7 +444,7 @@ def render() -> None:
         if res.baseline_comparison:
             bc = res.baseline_comparison
             rows = []
-            for name in ["moving_average", "last_value"]:
+            for name in ["moving_average", "last_value", "seasonal_naive"]:
                 m = bc.get(name, {})
                 if m:
                     rows.append({"model": name, "MAE": m.get("mae"), "RMSE": m.get("rmse"),

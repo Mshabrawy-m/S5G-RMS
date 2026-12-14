@@ -4,8 +4,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+import pytest
+
 from src.config.settings import AppSettings
-from src.ml.baselines import last_value_forecast, moving_average_forecast
+from src.ml.baselines import last_value_forecast, moving_average_forecast, seasonal_naive_forecast
 from src.ml.evaluation import (
     MAPE_NA_NEAR_ZERO,
     chronological_split_indices,
@@ -16,7 +18,7 @@ from src.ml.evaluation import (
     rmse,
     wape,
 )
-from src.ml.traffic_predictor import build_supervised, forecast_cell_slice, predict_series
+from src.ml.traffic_predictor import build_supervised, compare_models_on_series, forecast_cell_slice, predict_series
 from src.optimization.allocation_solver import optimize_allocation
 from src.optimization.allocation_validator import validate_allocation_for_config
 from src.simulation.presets import balanced_config
@@ -35,6 +37,18 @@ def test_baselines():
     assert lv.values == [14.0, 14.0, 14.0]
     ma = moving_average_forecast(hist, horizon=2, window=2)
     assert ma.values == [13.0, 13.0]
+
+
+def test_seasonal_naive_known_values_and_guards():
+    # history indices 0..5; lag=3 => next step copies index 3, then 4.
+    hist = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    sn = seasonal_naive_forecast(hist, horizon=2, lag=3)
+    assert sn.values == [4.0, 5.0]
+    assert sn.model_name == "seasonal_naive_lag3"
+    with pytest.raises(ValueError, match="seasonal naive needs"):
+        seasonal_naive_forecast([1.0, 2.0], horizon=1, lag=3)
+    with pytest.raises(ValueError, match="horizon"):
+        seasonal_naive_forecast(hist, horizon=4, lag=3)
 
 
 def test_metrics_known_arrays_and_mape_zero_skip():
@@ -140,7 +154,40 @@ def test_model_vs_baseline_comparison_runs():
     assert res.baseline_comparison is not None
     assert "moving_average" in res.baseline_comparison
     assert "last_value" in res.baseline_comparison
+    assert "seasonal_naive" in res.baseline_comparison
+    assert res.baseline_comparison["best_baseline"] in {"moving_average", "last_value", "seasonal_naive"}
     assert res.metrics["rmse"] >= 0
+
+
+def test_compare_models_includes_seasonal_naive_with_identical_n_test():
+    df = _hist_df(steps=60)
+    series = df[(df["cell_id"] == "C01") & (df["slice_type"] == "eMBB")][["step", "demand_mbps"]]
+    settings = AppSettings(prediction_min_history_steps=12, prediction_max_horizon=10, prediction_test_fraction=0.2)
+    cmp = compare_models_on_series(
+        series, target="C01/eMBB", settings=settings,
+        models=["last_value", "moving_average", "seasonal_naive", "random_forest"],
+    )
+    by_model = {r["model"]: r for r in cmp.to_dict("records")}
+    assert set(by_model) == {"last_value", "moving_average", "seasonal_naive", "random_forest"}
+    assert len({int(r["n_test"]) for r in by_model.values()}) == 1
+    assert int(by_model["seasonal_naive"]["n_test"]) > 0
+    assert "seasonal naive" in by_model["seasonal_naive"]["note"]
+
+    # Explicit seasonal-naive selection uses the same lag and is not a fallback
+    # when history is long enough (lag 96 needs >96 points; use a short custom lag via a long series).
+    long_series = pd.DataFrame({
+        "step": range(120),
+        "demand_mbps": [float((i % 24) + 1) for i in range(120)],
+    })
+    settings2 = AppSettings(
+        prediction_min_history_steps=12, prediction_max_horizon=10,
+        prediction_seasonal_daily_lag=96,
+    )
+    res = predict_series(long_series, target="C01", horizon=2, settings=settings2, model_name="seasonal_naive")
+    assert res.is_fallback is False
+    assert "seasonal_naive" in res.model_name
+    assert len(res.forecasts) == 2
+    assert res.forecasts == [1.0, 2.0]  # values[120-96]=1, values[121-96]=2
 
 
 def test_preprocessing_fit_on_train_only(monkeypatch):

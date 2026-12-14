@@ -321,20 +321,47 @@ def train_dl_on_series(
     va_resid = np.abs(yva_true.reshape(-1) - va_pred_np.reshape(-1))
     resid_q = float(np.quantile(va_resid, 0.8)) if len(va_resid) else 0.0
 
-    # baseline comparison on same test horizon (last-value / moving-average using train+val history before each test window)
-    # simple: compare against naive last-observed from input window for each test sample
+    # Baseline comparison on the same test windows (no future leakage):
+    # last-value / moving-average from the input window, plus seasonal naive
+    # (same time previous day = lag 96 at 15-min steps) from observed history.
     naive_preds = X[te_idx][:, -1]
     naive_flat = np.repeat(naive_preds[:, None], horizon, axis=1).reshape(-1)
     ma_base = []
     for row in X[te_idx]:
         ma_base.append(np.repeat(np.mean(row[-3:]), horizon))
     ma_flat = np.array(ma_base).reshape(-1)
-    baseline_cmp = {
-        "best_baseline": "moving_average" if float(np.mean(np.abs(y_true_flat-ma_flat))) <= float(np.mean(np.abs(y_true_flat-naive_flat))) else "last_value",
-        "moving_average": compute_metrics(y_true_flat, ma_flat).__dict__,
-        "last_value": compute_metrics(y_true_flat, naive_flat).__dict__,
+
+    from src.config.settings import get_settings as _get_settings
+    seasonal_lag = int(_get_settings().prediction_seasonal_daily_lag)
+    seasonal_rows: List[float] = []
+    seasonal_fallbacks = 0
+    for i in te_idx:
+        src_start = int(i) - seasonal_lag
+        for k in range(horizon):
+            src = src_start + k
+            if 0 <= src < len(values):
+                seasonal_rows.append(float(values[src]))
+            else:
+                seasonal_rows.append(float(X[i][-1]))
+                seasonal_fallbacks += 1
+    seasonal_flat = np.asarray(seasonal_rows, dtype=float)
+
+    baseline_metrics = {
+        "moving_average": compute_metrics(y_true_flat, ma_flat),
+        "last_value": compute_metrics(y_true_flat, naive_flat),
+        "seasonal_naive": compute_metrics(y_true_flat, seasonal_flat),
     }
-    baseline_cmp["selected_baseline_metrics"] = baseline_cmp[baseline_cmp["best_baseline"]]
+    best_name = min(baseline_metrics, key=lambda k: baseline_metrics[k].rmse)
+    baseline_cmp = {
+        "best_baseline": best_name,
+        **{k: v.__dict__ for k, v in baseline_metrics.items()},
+    }
+    if seasonal_fallbacks:
+        baseline_cmp["seasonal_naive_note"] = (
+            f"lag={seasonal_lag} (15-min steps = previous day); "
+            f"{seasonal_fallbacks}/{len(seasonal_flat)} points used explicit last-value fallback"
+        )
+    baseline_cmp["selected_baseline_metrics"] = baseline_cmp[best_name]
 
     # direct multi-step forecast from last window
     last_window = values[-lookback:].astype(np.float32)

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from src.config.settings import AppSettings, get_settings
-from src.ml.baselines import last_value_forecast, moving_average_forecast
+from src.ml.baselines import last_value_forecast, moving_average_forecast, seasonal_naive_forecast
 from src.ml.evaluation import (
     RegressionMetrics,
     chronological_split_indices,
@@ -110,23 +110,46 @@ def _fit_predict_model(
     return model, pred
 
 
-def _baseline_eval(train_y: np.ndarray, test_y: np.ndarray, *, window: int = 3) -> Dict[str, Any]:
-    # baseline uses only history available before each test point; for simplicity use last train value / rolling mean of train tail
+def _baseline_eval(train_y: np.ndarray, test_y: np.ndarray, *, window: int = 3, seasonal_lag: int = 96) -> Dict[str, Any]:
+    """One-step baselines on the same chronological holdout (no future leakage)."""
     history = list(train_y.astype(float))
-    # one-step style baseline over test horizon: use moving average of available history at start
-    # for evaluation, compare against constant baseline forecast from train tail
+    # Constant baselines from the train tail (kept for backwards compatibility).
     ma = moving_average_forecast(history, horizon=len(test_y), window=window)
     lv = last_value_forecast(history, horizon=len(test_y))
     ma_metrics = compute_metrics(test_y, np.array(ma.values))
     lv_metrics = compute_metrics(test_y, np.array(lv.values))
-    # pick better baseline
-    best_name = "moving_average" if ma_metrics.rmse <= lv_metrics.rmse else "last_value"
-    best = ma_metrics if best_name == "moving_average" else lv_metrics
+
+    # Seasonal naive: value at the same time in the previous day (lag 96 at 15 min).
+    # Walk-forward: each prediction uses only values available before that test step.
+    walk_history = list(train_y.astype(float))
+    seasonal_preds: List[float] = []
+    seasonal_fallbacks = 0
+    for actual in test_y:
+        try:
+            pred = seasonal_naive_forecast(walk_history, horizon=1, lag=int(seasonal_lag)).values[0]
+        except ValueError:
+            pred = float(walk_history[-1]) if walk_history else 0.0
+            seasonal_fallbacks += 1
+        seasonal_preds.append(pred)
+        walk_history.append(float(actual))
+    sn_metrics = compute_metrics(test_y, np.array(seasonal_preds))
+
+    candidates = {
+        "moving_average": ma_metrics,
+        "last_value": lv_metrics,
+        "seasonal_naive": sn_metrics,
+    }
+    best_name = min(candidates, key=lambda name: candidates[name].rmse)
+    note = f"seasonal naive lag={int(seasonal_lag)} (15-min steps = previous day)"
+    if seasonal_fallbacks:
+        note += f"; {seasonal_fallbacks}/{len(test_y)} points used explicit last-value fallback (lag history unavailable)"
     return {
         "best_baseline": best_name,
         "moving_average": ma_metrics.__dict__,
         "last_value": lv_metrics.__dict__,
-        "selected_baseline_metrics": best.__dict__,
+        "seasonal_naive": sn_metrics.__dict__,
+        "seasonal_naive_note": note,
+        "selected_baseline_metrics": candidates[best_name].__dict__,
     }
 
 
@@ -311,12 +334,34 @@ def _predict_series_impl(
             )
 
     # Explicit baseline selection (not an error fallback)
-    if model_name in {"last_value", "moving_average"}:
+    if model_name in {"last_value", "moving_average", "seasonal_naive"}:
         if not history_values:
             return _fallback_result(target=target, history_steps=history_steps, history_values=history_values,
                                     horizon=horizon, reason="No history available for baseline forecast.", window=window)
-        fc = moving_average_forecast(history_values, horizon=horizon, window=window) if model_name == "moving_average" else last_value_forecast(history_values, horizon=horizon)
+        if model_name == "seasonal_naive":
+            try:
+                fc = seasonal_naive_forecast(
+                    history_values, horizon=horizon,
+                    lag=int(s.prediction_seasonal_daily_lag),
+                )
+            except ValueError as e:
+                return _fallback_result(
+                    target=target, history_steps=history_steps, history_values=history_values,
+                    horizon=horizon,
+                    reason=f"Seasonal naive baseline unavailable ({e}); explicit last-value fallback used.",
+                    window=window,
+                )
+        else:
+            fc = (
+                moving_average_forecast(history_values, horizon=horizon, window=window)
+                if model_name == "moving_average" else last_value_forecast(history_values, horizon=horizon)
+            )
         start = (history_steps[-1] + 1)
+        limitations = ["Baseline selected by user (deterministic). No ML training/evaluation metrics computed for this mode."]
+        if model_name == "seasonal_naive":
+            limitations.append(
+                f"Seasonal naive uses lag {int(s.prediction_seasonal_daily_lag)} (same time previous day at 15-min steps)."
+            )
         return ForecastResult(
             model_name=fc.model_name,
             is_fallback=False,
@@ -332,7 +377,7 @@ def _predict_series_impl(
             train_period={"start_step": int(history_steps[0]), "end_step": int(history_steps[-1])} if history_steps else None,
             eval_period=None,
             uncertainty=[],
-            limitations=["Baseline selected by user (deterministic). No ML training/evaluation metrics computed for this mode."],
+            limitations=limitations,
         )
 
     # Optional DL models (lazy torch import; fallback on missing torch/failure/budget)
@@ -454,7 +499,10 @@ def _predict_series_impl(
         )
 
     metrics = compute_metrics(y_test, y_pred)
-    baseline_cmp = _baseline_eval(y_train, y_test, window=window)
+    baseline_cmp = _baseline_eval(
+        y_train, y_test, window=window,
+        seasonal_lag=int(s.prediction_seasonal_daily_lag),
+    )
 
     # Residual-based uncertainty from validation errors
     residual_q = float(np.quantile(np.abs(y_test - y_pred), 0.8)) if len(y_test) else 0.0
@@ -555,7 +603,7 @@ def compare_models_on_series(
     `test_fraction` overrides the settings holdout (e.g. Real workspace 80/20 split).
     """
     s = settings or get_settings()
-    models = models or ["last_value", "moving_average", "random_forest", "gru", "tcn"]
+    models = models or ["last_value", "moving_average", "seasonal_naive", "random_forest", "gru", "tcn"]
     d = series_df[["step", "demand_mbps"]].dropna().copy() if not series_df.empty else pd.DataFrame(columns=["step", "demand_mbps"])
     d["step"] = d["step"].astype(int)
     d["demand_mbps"] = d["demand_mbps"].astype(float)
@@ -599,7 +647,9 @@ def compare_models_on_series(
         }
 
     # Baselines: walk-forward one-step, actual history only.
-    for m in ["last_value", "moving_average"]:
+    seasonal_lag = int(s.prediction_seasonal_daily_lag)
+    seasonal_fallbacks = 0
+    for m in ["last_value", "moving_average", "seasonal_naive"]:
         if m not in models:
             continue
         preds = []
@@ -607,11 +657,23 @@ def compare_models_on_series(
         for actual in y_true:
             if m == "last_value":
                 preds.append(float(hist[-1]) if hist else 0.0)
-            else:
+            elif m == "moving_average":
                 w = max(1, min(int(window), len(hist))) if hist else 1
                 preds.append(float(np.mean(hist[-w:])) if hist else 0.0)
+            else:
+                try:
+                    preds.append(seasonal_naive_forecast(hist, horizon=1, lag=seasonal_lag).values[0])
+                except ValueError:
+                    # Explicit, labeled fallback: no observed value at the seasonal position yet.
+                    preds.append(float(hist[-1]) if hist else 0.0)
+                    seasonal_fallbacks += 1
             hist.append(float(actual))  # actual observed after prediction
-        rows.append(_row(m, status="ok", pred=preds, fallback=False, note="walk-forward one-step baseline"))
+        note = "walk-forward one-step baseline"
+        if m == "seasonal_naive":
+            note = f"walk-forward seasonal naive lag={seasonal_lag} (15-min steps = previous day)"
+            if seasonal_fallbacks:
+                note += f"; {seasonal_fallbacks}/{len(y_true)} points used explicit last-value fallback"
+        rows.append(_row(m, status="ok", pred=preds, fallback=False, note=note))
 
     # Tree models: train on train only, walk-forward one-step using actual history.
     for m in ["random_forest", "hist_gradient_boosting"]:

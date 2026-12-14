@@ -153,3 +153,4 @@ def test_model_vs_baseline_comparison_runs():
     assert res.baseline_comparison is not None
     assert "moving_average" in res.baseline_comparison
     assert "last_value" in res.baseline_comparison
+    assert "seasonal_naive" in res.baseline_comparison
