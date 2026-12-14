@@ -235,16 +235,29 @@ def predict_series(
     window: int = 3,
     artifact_dir: Optional[str] = None,
     dl_budget: Optional[Dict[str, Any]] = None,
+    test_fraction: Optional[float] = None,
+    source_label: str = "simulated history",
 ) -> ForecastResult:
-    """Forecast demand for one series dataframe with columns [step, demand_mbps]."""
+    """Forecast demand for one series dataframe with columns [step, demand_mbps].
+
+    `source_label` and `test_fraction` are UI-supplied context (recorded data + 80/20
+    in the Real workspace); Simulated mode keeps the settings default.
+    """
     s = settings or get_settings()
     horizon = int(max(1, min(horizon, s.prediction_max_horizon)))
     budget_key = tuple(sorted((str(k), str(v)) for k, v in (dl_budget or {}).items()))
-    cache_key = _series_cache_key(series_df, target=target, horizon=horizon, s=s, model_name=model_name, window=window) + (str(artifact_dir or ""), budget_key)
+    cache_key = _series_cache_key(series_df, target=target, horizon=horizon, s=s, model_name=model_name, window=window) + (
+        str(artifact_dir or ""), budget_key, source_label,
+        None if test_fraction is None else float(test_fraction),
+    )
     cached = _FORECAST_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    result = _predict_series_impl(series_df, target=target, horizon=horizon, s=s, model_name=model_name, window=window, artifact_dir=artifact_dir, dl_budget=dl_budget)
+    result = _predict_series_impl(
+        series_df, target=target, horizon=horizon, s=s, model_name=model_name, window=window,
+        artifact_dir=artifact_dir, dl_budget=dl_budget, test_fraction=test_fraction,
+        source_label=source_label,
+    )
     if len(_FORECAST_CACHE) >= _FORECAST_CACHE_MAX:
         # deterministic eviction: drop oldest inserted key
         _FORECAST_CACHE.pop(next(iter(_FORECAST_CACHE)))
@@ -262,6 +275,8 @@ def _predict_series_impl(
     window: int,
     artifact_dir: Optional[str] = None,
     dl_budget: Optional[Dict[str, Any]] = None,
+    test_fraction: Optional[float] = None,
+    source_label: str = "simulated history",
 ) -> ForecastResult:
     """Internal uncached implementation."""
     d = series_df.sort_values("step")
@@ -395,7 +410,9 @@ def _predict_series_impl(
     y = sup["target"].astype(float).to_numpy()
     steps = sup["step"].astype(int).to_numpy()
 
-    train_idx, test_idx = chronological_split_indices(len(sup), test_fraction=s.prediction_test_fraction)
+    split_fraction = float(s.prediction_test_fraction) if test_fraction is None else float(test_fraction)
+    split_fraction = min(0.9, max(0.05, split_fraction))
+    train_idx, test_idx = chronological_split_indices(len(sup), test_fraction=split_fraction)
     if len(train_idx) < 5 or len(test_idx) < 2:
         return _fallback_result(
             target=target,
@@ -491,7 +508,10 @@ def _predict_series_impl(
         eval_period={"start_step": int(steps[test_idx][0]), "end_step": int(steps[test_idx][-1]), "rows": int(len(test_idx))},
         uncertainty=uncertainty,
         limitations=[
-            "Trained on simulated history only (no real network data).",
+            (
+                "Trained on recorded demand data only (not a live network feed; KPIs/latency/capacity remain modeled)."
+                if source_label == "recorded data" else "Trained on simulated history only (no real network data)."
+            ),
             "Chronological split used; no shuffle, no future leakage in features.",
             "Uncertainty is residual-based validation range, not a confidence interval/probability.",
             "Recursive multi-step forecast may accumulate error for longer horizons.",
@@ -525,11 +545,13 @@ def compare_models_on_series(
     dl_budget: Optional[Dict[str, Any]] = None,
     artifact_dir: Optional[str] = None,
     models: Optional[List[str]] = None,
+    test_fraction: Optional[float] = None,
 ) -> pd.DataFrame:
     """Compare models on an IDENTICAL chronological split/horizon/n_test.
 
     Evaluation is one-step walk-forward over the same holdout tail for every model.
     Baselines use actual history only (no leakage). ML/DL train on train portion only.
+    `test_fraction` overrides the settings holdout (e.g. Real workspace 80/20 split).
     """
     s = settings or get_settings()
     models = models or ["last_value", "moving_average", "random_forest", "gru", "tcn"]
@@ -539,7 +561,8 @@ def compare_models_on_series(
     d = d.sort_values("step").reset_index(drop=True)
     rows: List[Dict[str, Any]] = []
     n = len(d)
-    test_fraction = float(s.prediction_test_fraction)
+    test_fraction = float(s.prediction_test_fraction) if test_fraction is None else float(test_fraction)
+    test_fraction = min(0.9, max(0.05, test_fraction))
     # identical holdout for all models
     test_n = max(2, int(round(n * test_fraction)))
     test_n = min(test_n, max(0, n - 8))  # leave minimum train
@@ -709,9 +732,11 @@ def forecast_cell_slice(
     window: int = 3,
     artifact_dir: Optional[str] = None,
     dl_budget: Optional[Dict[str, Any]] = None,
+    test_fraction: Optional[float] = None,
+    source_label: str = "simulated history",
 ) -> ForecastResult:
     series = _series_df(df, cell_id=cell_id, slice_type=slice_type)
-    return predict_series(series, target=f"{cell_id}/{slice_type}", horizon=horizon, settings=settings, model_name=model_name, window=window, artifact_dir=artifact_dir, dl_budget=dl_budget)
+    return predict_series(series, target=f"{cell_id}/{slice_type}", horizon=horizon, settings=settings, model_name=model_name, window=window, artifact_dir=artifact_dir, dl_budget=dl_budget, test_fraction=test_fraction, source_label=source_label)
 
 
 def forecast_cell_aggregate(
@@ -724,10 +749,12 @@ def forecast_cell_aggregate(
     window: int = 3,
     artifact_dir: Optional[str] = None,
     dl_budget: Optional[Dict[str, Any]] = None,
+    test_fraction: Optional[float] = None,
+    source_label: str = "simulated history",
 ) -> ForecastResult:
     d = df[df["cell_id"] == cell_id].copy()
     if d.empty:
         series = pd.DataFrame(columns=["step", "demand_mbps"])
     else:
         series = d.groupby("step", as_index=False)["demand_mbps"].sum().sort_values("step")
-    return predict_series(series, target=f"{cell_id}/ALL_SLICES", horizon=horizon, settings=settings, model_name=model_name, window=window, artifact_dir=artifact_dir, dl_budget=dl_budget)
+    return predict_series(series, target=f"{cell_id}/ALL_SLICES", horizon=horizon, settings=settings, model_name=model_name, window=window, artifact_dir=artifact_dir, dl_budget=dl_budget, test_fraction=test_fraction, source_label=source_label)

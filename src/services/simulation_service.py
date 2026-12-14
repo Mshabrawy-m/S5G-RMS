@@ -53,6 +53,23 @@ def get_history_df() -> pd.DataFrame:
     return sim.history_df()
 
 
+def get_recorded_series_df() -> pd.DataFrame:
+    """Full recorded demand series for the active workspace (Real forecasting source).
+
+    Bundled real data carries a dedicated full-series frame; generic uploads map the
+    whole uploaded file into `mapped_df`, which is used as the fallback source.
+    Replay progress (`sim_history_df`) is deliberately NOT used here.
+    """
+    payload = get_state("replay_payload")
+    if not isinstance(payload, dict):
+        return pd.DataFrame()
+    for key in ("recorded_df", "mapped_df"):
+        df = payload.get(key)
+        if isinstance(df, pd.DataFrame) and not df.empty:
+            return df
+    return pd.DataFrame()
+
+
 def auto_activate_bundled_real_data(*, seed: int = 42) -> Optional[Simulator]:
     """Auto-load bundled real recorded sample into REAL workspace (no synthetic generator).
 
@@ -70,6 +87,7 @@ def auto_activate_bundled_real_data(*, seed: int = 42) -> Optional[Simulator]:
             policy=payload["policy"],
             scenario_name=payload.get("scenario_name", "Real Data (Bundled Sample - Replay)"),
             events=None,
+            recorded_df=payload.get("recorded_df"),
         )
         # Mark as real-recorded (not generic user upload) while keeping replay active.
         info = dict(payload.get("data_source_info") or {})
@@ -328,8 +346,13 @@ def activate_user_data_mode(
     policy: ReplayPolicy,
     scenario_name: str = "User-Provided Data (Replay)",
     events: list[TrafficEvent] | None = None,
+    recorded_df: pd.DataFrame | None = None,
 ) -> Simulator:
-    """Activate user-provided demand replay (demand only; KPIs remain modeled)."""
+    """Activate user-provided demand replay (demand only; KPIs remain modeled).
+
+    `recorded_df` is the full recorded series used by forecasting; when omitted the
+    mapped upload frame is used as the recorded source (generic uploads map the whole file).
+    """
     from dataclasses import replace
     if events:
         cfg = replace(cfg, events=tuple(events))
@@ -347,6 +370,7 @@ def activate_user_data_mode(
     payload = {
         "cfg": cfg,
         "mapped_df": mapped_df.copy(),
+        "recorded_df": (recorded_df.copy() if isinstance(recorded_df, pd.DataFrame) else mapped_df.copy()),
         "provenance": provenance,
         "policy": policy,
         "scenario_name": scenario_name,

@@ -2,14 +2,27 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from src.config.settings import get_settings
-from src.core.state_manager import get_state, init_state, set_state
-from src.ml.traffic_predictor import forecast_cell_aggregate, forecast_cell_slice, clear_forecast_cache
-from src.services.simulation_service import ensure_simulator, get_history_df, reset_simulator, run_steps
+from src.core.state_manager import get_active_workspace, get_state, init_state, set_state
+from src.ml.traffic_predictor import (
+    clear_forecast_cache,
+    compare_models_on_series,
+    forecast_cell_aggregate,
+    forecast_cell_slice,
+)
+from src.services.simulation_service import (
+    ensure_simulator,
+    get_history_df,
+    get_recorded_series_df,
+    reset_simulator,
+    run_steps,
+)
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
 
 
@@ -25,26 +38,43 @@ def _series_options(df: pd.DataFrame) -> list[tuple[str, str, str | None]]:
     return opts
 
 
-def _run_one(df, *, cell_id, slice_type, horizon, settings, model_name, window, artifact_dir=None, dl_budget=None):
-    if slice_type is None:
-        return forecast_cell_aggregate(df, cell_id=cell_id, horizon=horizon, settings=settings, model_name=model_name, window=int(window), artifact_dir=artifact_dir, dl_budget=dl_budget)
-    return forecast_cell_slice(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, model_name=model_name, window=int(window), artifact_dir=artifact_dir, dl_budget=dl_budget)
-
-
-def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_budget):
-    """Compare models on the same chronological holdout (identical split/horizon/n_test)."""
-    from src.ml.traffic_predictor import compare_models_on_series
-
+def _series_for_target(df: pd.DataFrame, *, cell_id: str, slice_type: str | None) -> tuple[pd.DataFrame, str]:
+    """Build the [step, demand_mbps] series used by both forecast paths."""
     if slice_type is None:
         d = df[df["cell_id"] == cell_id].copy()
-        series = d.groupby("step", as_index=False)["demand_mbps"].sum().sort_values("step") if not d.empty else pd.DataFrame(columns=["step","demand_mbps"])
+        series = (
+            d.groupby("step", as_index=False)["demand_mbps"].sum().sort_values("step")
+            if not d.empty else pd.DataFrame(columns=["step", "demand_mbps"])
+        )
         target = f"{cell_id}/ALL_SLICES"
     else:
         d = df[(df["cell_id"] == cell_id) & (df["slice_type"] == slice_type)].copy().sort_values("step")
-        series = d[["step","demand_mbps"]] if not d.empty else pd.DataFrame(columns=["step","demand_mbps"])
+        series = d[["step", "demand_mbps"]] if not d.empty else pd.DataFrame(columns=["step", "demand_mbps"])
         target = f"{cell_id}/{slice_type}"
-    models = ["last_value", "moving_average", "random_forest", "gru", "tcn"]
-    cmp_df = compare_models_on_series(series, target=target, settings=settings, window=int(window), dl_budget=dl_budget, models=models)
+    return series, target
+
+
+def _run_one(df, *, cell_id, slice_type, horizon, settings, model_name, window, artifact_dir=None, dl_budget=None,
+             test_fraction=None, source_label="simulated history"):
+    kwargs = dict(
+        cell_id=cell_id, horizon=horizon, settings=settings, model_name=model_name,
+        window=int(window), artifact_dir=artifact_dir, dl_budget=dl_budget,
+        test_fraction=test_fraction, source_label=source_label,
+    )
+    if slice_type is None:
+        return forecast_cell_aggregate(df, **kwargs)
+    return forecast_cell_slice(df, slice_type=slice_type, **kwargs)
+
+
+def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_budget,
+                     test_fraction=None, models=None):
+    """Compare models on the same chronological holdout (identical split/horizon/n_test)."""
+    series, target = _series_for_target(df, cell_id=cell_id, slice_type=slice_type)
+    comparison_models = models or ["last_value", "moving_average", "random_forest", "gru", "tcn"]
+    cmp_df = compare_models_on_series(
+        series, target=target, settings=settings, window=int(window), dl_budget=dl_budget,
+        models=comparison_models, test_fraction=test_fraction,
+    )
     return cmp_df, {}
 
 
@@ -53,42 +83,66 @@ def render() -> None:
     setup_page("Demand Prediction")
     if not require_real_data_ready():
         st.stop()
-    page_header("Demand Prediction", "Forecast simulated traffic demand from simulator history only (no real data).")
+    is_real = get_active_workspace() == "real"
+    page_header(
+        "Demand Prediction",
+        "Forecast recorded demand from the full Real Data series (demand only; KPIs/latency/capacity remain modeled)."
+        if is_real else "Forecast simulated traffic demand from simulator history only (no real data).",
+    )
     data_source_badge()
 
     settings = get_settings()
+    is_real = get_active_workspace() == "real"
+    source_label = "recorded data" if is_real else "simulation history"
     ensure_simulator(
         seed=int(get_state("sim_seed", 42) or 42),
         steps=int(get_state("sim_steps_total", 48) or 48),
         scenario=str(get_state("scenario_name", "Balanced Network (Demo)") or "Balanced Network (Demo)"),
     )
-    df = get_history_df()
+    history_df = get_history_df()
+    # Real workspace: the forecast series is the recorded payload, NOT replay progress.
+    df = get_recorded_series_df() if is_real else history_df
 
-    with st.expander("Generate simulation history (if needed)", expanded=df.empty):
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            gen_steps = st.number_input("Steps to generate", min_value=1, max_value=500, value=30)
-        with c2:
-            if st.button("Run Steps"):
-                run_steps(int(gen_steps))
+    if is_real:
+        st.caption(
+            "Real workspace: forecasts and backtests use the full recorded demand series from the loaded data "
+            "payload (all recorded timestamps), not the replayed simulation history. Recorded demand only; "
+            "KPIs/latency/capacity remain modeled. Slice split is an explicit assumption; calibration changes "
+            "modeled capacity, not the demand series."
+        )
+    else:
+        with st.expander("Generate simulation history (if needed)", expanded=history_df.empty):
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                gen_steps = st.number_input("Steps to generate", min_value=1, max_value=500, value=30)
+            with c2:
+                if st.button("Run Steps"):
+                    run_steps(int(gen_steps))
+                    st.rerun()
+            with c3:
+                if st.button("Run 10 Steps"):
+                    run_steps(10)
+                    st.rerun()
+            with c4:
+                if st.button("Reset Simulator"):
+                    reset_simulator()
+                    st.rerun()
+            if st.button("Load Demo Scenario"):
+                reset_simulator(seed=int(get_state("sim_seed", 42) or 42), steps=int(get_state("sim_steps_total", 48) or 48), scenario=str(get_state("scenario_name", "Balanced Network (Demo)") or "Balanced Network (Demo)"))
+                run_steps(max(12, int(gen_steps)))
                 st.rerun()
-        with c3:
-            if st.button("Run 10 Steps"):
-                run_steps(10)
-                st.rerun()
-        with c4:
-            if st.button("Reset Simulator"):
-                reset_simulator()
-                st.rerun()
-        if st.button("Load Demo Scenario"):
-            reset_simulator(seed=int(get_state("sim_seed", 42) or 42), steps=int(get_state("sim_steps_total", 48) or 48), scenario=str(get_state("scenario_name", "Balanced Network (Demo)") or "Balanced Network (Demo)"))
-            run_steps(max(12, int(gen_steps)))
-            st.rerun()
-        st.caption("Prediction uses only in-memory simulator history. No real data ingestion.")
+            st.caption("Prediction uses only in-memory simulator history. No real data ingestion.")
 
     if df.empty:
-        st.warning("Insufficient data: no simulation history yet. Run simulation steps to generate history, then forecast.", icon=":material/warning:")
-        st.caption("Tip: run at least 12+ steps per series for ML training; otherwise the system falls back to a baseline.")
+        if is_real:
+            st.warning(
+                "Insufficient recorded data: no recorded demand series is available in this workspace. "
+                "Load recorded data in Traffic Analytics first. No synthetic traffic is generated in Real mode.",
+                icon=":material/warning:",
+            )
+        else:
+            st.warning("Insufficient data: no simulation history yet. Run simulation steps to generate history, then forecast.", icon=":material/warning:")
+            st.caption("Tip: run at least 12+ steps per series for ML training; otherwise the system falls back to a baseline.")
         return
 
     opts = _series_options(df)
@@ -108,20 +162,41 @@ def render() -> None:
     with col_d:
         window = st.number_input("Baseline window (MA)", min_value=1, max_value=20, value=3)
 
+    if is_real:
+        split_a, split_b = st.columns(2)
+        with split_a:
+            test_pct = st.slider(
+                "Chronological test split (%)", min_value=10, max_value=50, value=20, step=5,
+                help="Default 80/20 train/test. The same split and n_test are used for every model.",
+            )
+        with split_b:
+            st.caption(f"Train {100 - int(test_pct)}% / test {int(test_pct)}% of the recorded series, latest timestamps held out (no shuffle).")
+        test_fraction = float(test_pct) / 100.0
+    else:
+        # Simulated mode keeps the existing settings-driven split.
+        test_fraction = float(settings.prediction_test_fraction)
+
     selected = next(o for o in opts if o[0] == target_label)
     _, cell_id, slice_type = selected
 
-    # Data sufficiency warning
+    # Data sufficiency warning. Real mode never asks the user to run more replay steps.
     series_df = df[df["cell_id"] == cell_id].copy()
     if slice_type is not None:
         series_df = series_df[series_df["slice_type"] == slice_type]
     steps_available = series_df["step"].nunique()
     if steps_available < settings.prediction_min_history_steps:
-        st.warning(
-            f"Insufficient data for ML/DL: {steps_available} steps available (< {settings.prediction_min_history_steps} minimum for tree ML; DL may need more). "
-            "Run more simulation steps. A baseline fallback will be used if needed.",
-            icon=":material/warning:",
-        )
+        if is_real:
+            st.warning(
+                f"Insufficient recorded series: {steps_available} steps available (< {settings.prediction_min_history_steps} minimum for tree ML). "
+                "This recorded series is genuinely too short for a meaningful backtest; choose another cell/series or load a longer recorded dataset.",
+                icon=":material/warning:",
+            )
+        else:
+            st.warning(
+                f"Insufficient data for ML/DL: {steps_available} steps available (< {settings.prediction_min_history_steps} minimum for tree ML; DL may need more). "
+                "Run more simulation steps. A baseline fallback will be used if needed.",
+                icon=":material/warning:",
+            )
 
     with st.expander("DL options (capped / optional)", expanded=False):
         st.caption("Deep-learning forecasters are candidates (not assumed better). They run on CPU only, with caps. Torch is optional.")
@@ -162,7 +237,8 @@ def render() -> None:
         st.warning(f"Artifact directory not found: {artifact_dir}")
 
     if run_clicked:
-        res = _run_one(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, model_name=model_name, window=int(window), artifact_dir=artifact_arg, dl_budget=dl_budget)
+        res = _run_one(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, model_name=model_name, window=int(window), artifact_dir=artifact_arg, dl_budget=dl_budget,
+                       test_fraction=test_fraction, source_label=source_label)
         set_state("last_forecast_result", res)
         set_state("last_forecast_window", int(window))
         set_state("last_forecast_target", {"cell_id": cell_id, "slice_type": slice_type, "target_label": target_label})
@@ -170,9 +246,12 @@ def render() -> None:
 
     if compare_clicked:
         with st.spinner("Running model comparison on the same series/horizon (capped)..."):
-            cmp_df, cmp_results = _comparison_rows(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, window=int(window), dl_budget=dl_budget)
+            cmp_df, cmp_results = _comparison_rows(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, window=int(window), dl_budget=dl_budget,
+                                                   test_fraction=test_fraction)
         set_state("last_model_comparison_df", cmp_df.to_dict("records"))
         set_state("last_model_comparison_target", target_label)
+        set_state("last_model_comparison_source", source_label)
+        set_state("last_model_comparison_test_fraction", float(test_fraction))
         # keep the selected model result as last_forecast_result for optimizer integration
         if model_name in cmp_results:
             set_state("last_forecast_result", cmp_results[model_name])
@@ -183,8 +262,20 @@ def render() -> None:
     cmp_records = get_state("last_model_comparison_df")
     if cmp_records:
         st.subheader("Model comparison (same series / same holdout / same n_test)")
-        st.caption(f"Target: {get_state('last_model_comparison_target') or target_label}. All rows use the same chronological holdout and same n_test (one-step walk-forward). DL is not assumed better; losses are reported honestly.")
         cmp_show = pd.DataFrame(cmp_records)
+        n_tests = [int(r.get("n_test") or 0) for r in cmp_records]
+        n_test = max(n_tests) if n_tests else 0
+        cmp_source = str(get_state("last_model_comparison_source") or source_label)
+        cmp_fraction = float(get_state("last_model_comparison_test_fraction") or test_fraction)
+        period_row = next((r for r in cmp_records if r.get("train_start") is not None), {})
+        train_period = f"{period_row.get('train_start')}..{period_row.get('train_end')}" if period_row else "n/a"
+        test_period = f"{period_row.get('test_start')}..{period_row.get('test_end')}" if period_row else "n/a"
+        st.caption(
+            f"Target: {get_state('last_model_comparison_target') or target_label}. "
+            f"Series source: {cmp_source}. Split: {int(round((1 - cmp_fraction) * 100))}/{int(round(cmp_fraction * 100))} "
+            f"chronological train/test. n_test: {n_test}. Train period: {train_period}. Test period: {test_period}. "
+            "All rows use the same holdout and n_test (one-step walk-forward). DL is not assumed better; losses are reported honestly."
+        )
         st.dataframe(cmp_show, width="stretch", hide_index=True)
         st.caption("MAE/RMSE/MAPE are reported only where the model produced evaluation metrics. Fallbacks are labeled. MAPE is skipped when undefined.")
 
@@ -196,7 +287,7 @@ def render() -> None:
     # Chart: history + prediction
     st.subheader("Forecast Chart (History + Prediction)")
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=res.history_steps, y=res.history_values, mode="lines+markers", name="History (simulated)"))
+    fig.add_trace(go.Scatter(x=res.history_steps, y=res.history_values, mode="lines+markers", name=f"History ({source_label})"))
     if res.forecasts:
         fig.add_trace(go.Scatter(x=res.forecast_steps, y=res.forecasts, mode="lines+markers", name=f"Forecast ({res.model_name})"))
     if res.uncertainty:
@@ -249,6 +340,8 @@ def render() -> None:
     st.subheader("Training / Evaluation Summary")
     summary = {
         "target": res.target,
+        "series_source": source_label,
+        "test_fraction": float(test_fraction),
         "history_steps": len(res.history_values),
         "history_range": [min(res.history_steps), max(res.history_steps)] if res.history_steps else None,
         "train_period": res.train_period,

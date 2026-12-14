@@ -17,7 +17,13 @@ import pandas as pd
 from dataclasses import replace
 
 from src.config.settings import get_settings
-from src.data.data_mapping import ColumnMapping, suggest_capacity_calibration, validate_and_map_upload
+from src.data.data_mapping import (
+    ColumnMapping,
+    _normalize_split,
+    _unit_to_mbps,
+    suggest_capacity_calibration,
+    validate_and_map_upload,
+)
 from src.simulation.data_replay import ReplayPolicy
 
 BUNDLED_SAMPLE_REL = Path("data/samples/zenodo17815388_dataset01_nr_sample.csv")
@@ -180,6 +186,61 @@ def _slice_sample_to_max_steps(data: bytes, *, max_steps: int) -> tuple[bytes, i
     return out.to_csv(index=False).encode("utf-8"), total, int(len(keep))
 
 
+def build_recorded_series_from_sample(data: bytes, *, mapping: Optional[ColumnMapping] = None) -> pd.DataFrame:
+    """Fast, vectorized recorded series from the SHA-verified bundled CSV.
+
+    This is NOT a separate synthetic path: it applies the same documented conventions as
+    `validate_and_map_upload` for this trusted local sample (UTC timestamps -> global step,
+    cell id as recorded, MB-per-interval -> Mbps, and the explicit slice-split assumption).
+    It exists because the full mapping path spends ~30 s per-call on per-group gap/outlier
+    passes that are unnecessary for a verified, immutable local file.
+
+    Returns columns: step, timestamp, cell_id, slice_type, demand_mbps, slice_split_assumed.
+    """
+    import io
+
+    m = mapping or DEFAULT_BUNDLED_MAPPING
+    df = pd.read_csv(io.BytesIO(data))
+    required = [m.timestamp_col, m.cell_id_col, m.demand_col]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Bundled sample is missing required column(s): {missing}")
+
+    ts = pd.to_datetime(
+        df[m.timestamp_col],
+        utc=(m.timestamp_timezone == "UTC"),
+        errors="coerce",
+    )
+    base = pd.DataFrame({
+        "timestamp": ts,
+        "cell_id": df[m.cell_id_col].astype(str).str.strip(),
+        "demand_raw": pd.to_numeric(df[m.demand_col], errors="coerce"),
+    })
+    base = base.loc[base["timestamp"].notna() & (base["cell_id"].str.len() > 0)].copy()
+    if base.empty:
+        return pd.DataFrame(columns=["step", "timestamp", "cell_id", "slice_type", "demand_mbps", "slice_split_assumed"])
+
+    split, split_errors = _normalize_split(dict(m.slice_split or {}))
+    if split_errors:
+        raise ValueError("Bundled sample slice split is invalid: " + "; ".join(split_errors))
+    split_frame = pd.DataFrame(list(split.items()), columns=["slice_type", "split_fraction"])
+    out = base.merge(split_frame, how="cross")
+    out["slice_split_assumed"] = True
+    out["demand_raw"] = out["demand_raw"] * out["split_fraction"]
+
+    converted, conversion_errors = _unit_to_mbps(out["demand_raw"], m.demand_unit, m.interval_seconds)
+    if conversion_errors:
+        raise ValueError("Bundled sample demand conversion failed: " + "; ".join(conversion_errors))
+    out["demand_mbps"] = pd.to_numeric(converted, errors="coerce").astype(float)
+
+    unique_ts = pd.Index(out["timestamp"].dropna().unique()).sort_values()
+    step_by_ts = {ts_value: i for i, ts_value in enumerate(unique_ts.tolist())}
+    out["step"] = out["timestamp"].map(step_by_ts).astype(int)
+    return out[[
+        "step", "timestamp", "cell_id", "slice_type", "demand_mbps", "slice_split_assumed",
+    ]].sort_values(["step", "cell_id", "slice_type"]).reset_index(drop=True)
+
+
 def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) -> Dict[str, Any]:
     """Load + verify + map bundled sample and return activation payload.
 
@@ -189,6 +250,10 @@ def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) 
     prov_file = verify_bundled_sample(root)
     sample = bundled_sample_path(root)
     data = sample.read_bytes()
+
+    # Full recorded series (all timestamps) for forecasting/backtests. Replay remains
+    # capped separately below; Prediction must not see replay progress as its history.
+    recorded_df = build_recorded_series_from_sample(data)
 
     # The committed sample spans the full window; the app caps simulation steps, so map
     # only the first N unique timestamps (replay can never exceed the cap). SHA-256 above
@@ -255,6 +320,12 @@ def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) 
             "The committed CSV keeps the full window."
             if total_steps > int(cfg.steps) else "Full bundled sample window is replayed."
         ),
+        "recorded_series_rows": int(len(recorded_df)),
+        "recorded_series_steps": int(recorded_df["step"].nunique()) if not recorded_df.empty else 0,
+        "recorded_series_note": (
+            "Prediction uses the full recorded demand series (all recorded timestamps), not replay progress. "
+            "Slice split is an explicit assumption; calibration adjusts modeled capacity (eta), not demand."
+        ),
         "data_source_type": "bundled_recorded_sample",
         "source_name": prov_file.get("sample_file", BUNDLED_SAMPLE_REL.name),
         "source_note": "Bundled deterministic subset of Zenodo 17815388 Dataset_01 NR (recorded demand only).",
@@ -288,11 +359,14 @@ def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) 
         "time_range_end": provenance.get("time_range_end"),
         "calibration": cal,
         "provenance": provenance,
+        "recorded_series_steps": provenance["recorded_series_steps"],
+        "recorded_series_note": provenance["recorded_series_note"],
     }
 
     return {
         "cfg": cfg,
         "mapped_df": res.dataframe,
+        "recorded_df": recorded_df,
         "provenance": provenance,
         "policy": ReplayPolicy(shorter_than_steps="stop", missing_value="zero"),
         "scenario_name": "Real Data (Bundled Sample - Replay)",
