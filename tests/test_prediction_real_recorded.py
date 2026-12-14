@@ -5,6 +5,8 @@ Regression for the Real workspace gap where Prediction only saw replay progress
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -111,6 +113,42 @@ def test_real_prediction_uses_recorded_series_and_trains_tree_model(monkeypatch)
         if hasattr(df.value, "columns") and "MAPE_%" in df.value.columns
     ]
     assert shown and any((frame["MAPE_%"] == MAPE_NA_NEAR_ZERO).any() for frame in shown)
+
+
+def test_offline_results_json_is_regenerated_and_honest():
+    """docs/results.json must be a real bundled-sample run, not placeholders/stale numbers."""
+    data = json.loads((ROOT / "docs" / "results.json").read_text(encoding="utf-8"))
+    dataset = data["dataset"]
+    assert data["source"] == "scripts/benchmark_real_forecast.py"
+    assert data["generated_at_utc"].endswith("Z")
+    assert dataset["csv_path"] == "data/samples/zenodo17815388_dataset01_nr_sample.csv"
+    assert dataset["csv_sha256"] == dataset["sample_sha256"]
+    sample = ROOT / dataset["csv_path"]
+    assert hashlib.sha256(sample.read_bytes()).hexdigest() == dataset["csv_sha256"]
+    assert data["torch_available"] is True
+    assert data["n_cells"] == 8 and len(data["cells"]) == 8 and data["n_test"] == 269
+    assert data["split"]["identical_for_all_models"] is True
+
+    expected = {
+        "last_value", "moving_average", "seasonal_naive",
+        "random_forest", "hist_gradient_boosting", "gru", "tcn",
+    }
+    assert set(data["models_requested"]) == expected
+    aggregated = {r["model"]: r for r in data["models"]}
+    assert set(aggregated) == expected
+    for name, row in aggregated.items():
+        assert row["status"] == "ok", (name, row)
+        assert row["n_cells"] == 8 and row["n_test"] == 269
+        assert row["MAE"] is not None and row["MAE_std"] is not None
+        assert row["RMSE"] is not None and row["RMSE_std"] is not None
+        assert row["WAPE_%"] is not None and row["WAPE_std_%"] is not None
+        assert row["MAPE_%"] is None, (name, row)  # guarded: near-zero actuals in every cell
+
+    assert len(data["per_cell"]) == 8
+    assert all(len(c["models"]) == len(expected) for c in data["per_cell"])
+    assert len({int(r["n_test"]) for c in data["per_cell"] for r in c["models"]}) == 1
+    seasonal = next(r for r in data["per_cell"][0]["models"] if r["model"] == "seasonal_naive")
+    assert "lag=96" in seasonal["note"]
 
 
 def test_torch_absent_shows_banner_and_offline_benchmark_section(monkeypatch):
