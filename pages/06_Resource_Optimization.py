@@ -15,6 +15,7 @@ from src.simulation.adapter import network_to_sim_config
 from src.simulation.kpi_calculator import compute_kpis
 from src.simulation.simulator import Simulator
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 
 def _current_allocations(sim) -> dict[str, dict[str, int]]:
@@ -229,7 +230,8 @@ def render() -> None:
                     st.success(f"Applied validated allocation to: {applied}. State changed only via Simulator.apply_allocation().")
                     st.rerun()
                 except Exception as ex:
-                    st.error(f"Apply failed: {ex}")
+                    report_internal("allocation apply", ex)
+                    st.error("The allocation could not be applied. No changes were made.")
 
     # Optional predictive optimization integration (off by default)
     st.divider()

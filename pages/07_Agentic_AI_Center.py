@@ -22,6 +22,7 @@ from src.core.state_manager import get_state, init_state, set_state
 from src.services.groq_service import GroqService, get_groq_config, groq_available
 from src.services.simulation_service import ensure_simulator, get_simulator
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 
 def _session_calls() -> int:
@@ -72,7 +73,8 @@ def _render_run(run: dict) -> None:
             st.warning(str(w))
     if run.get("errors"):
         for e in run["errors"]:
-            st.error(str(e))
+            report_internal("agent run", str(e))
+            st.error("An agent step could not complete. Deterministic results above remain valid.")
 
     st.subheader("Recommendation / Summary")
     st.write(run.get("final_summary") or "(no summary)")

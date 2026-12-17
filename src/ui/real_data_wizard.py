@@ -12,6 +12,7 @@ import streamlit as st
 
 from src.core.state_manager import get_state, set_state
 from src.core.workspace import workspace_widget_key
+from src.ui.safe_messages import report_internal
 from src.data.data_mapping import (
     ColumnMapping,
     SUPPORTED_UNITS,
@@ -63,7 +64,8 @@ def render_upload() -> bytes | None:
             _set("preview_df", df.head(10))
             st.success(f"Loaded file: {up.name} ({len(data)} bytes, {len(df)} rows).")
         except Exception as e:
-            st.error(f"Could not read CSV: {e}")
+            report_internal("csv read", e)
+            st.error("The CSV could not be read. Check the file and try again.")
             return None
     data = _state("upload_bytes")
     prev = _state("preview_df")
@@ -348,7 +350,8 @@ def render_data_source_selector() -> None:
                 "citation": src.get("citation"),
             })
         except Exception as e:
-            st.warning(f"Bundled provenance not available: {e}")
+            report_internal("bundled provenance", e)
+            st.warning("Bundled provenance details are unavailable in this deployment.")
 
         c1, c2 = st.columns(2)
         with c1:

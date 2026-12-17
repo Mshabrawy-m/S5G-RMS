@@ -14,6 +14,7 @@ from src.data.data_loader import load_validated_csv
 from src.services.simulation_service import ensure_simulator, get_history_df, reset_simulator, run_steps
 from src.simulation.models import TrafficEvent
 from src.ui.layout import data_source_badge, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 EXAMPLE_CSV = Path("data/examples/example_traffic.csv")
 
@@ -211,15 +212,16 @@ def render() -> None:
                 set_state(f"ods_cells_list_{spec.dataset_id}", None)
                 st.success(f"Downloaded {meta.get('bytes',0)} bytes (SHA-256 recorded).")
             except Exception as e:
-                msg = str(e)
-                if "timeout" in msg.lower() or "network" in msg.lower() or "resolve" in msg.lower():
-                    st.error(f"Offline/network error (no fake data loaded): {msg}")
-                elif "too large" in msg.lower() or "exceeded max size" in msg.lower():
-                    st.error(f"Blocked: dataset too large for safe in-app load. {msg}")
-                elif "allowlist" in msg.lower() or "blocked" in msg.lower() or "https" in msg.lower():
-                    st.error(f"Blocked by safety policy: {msg}")
+                report_internal("open dataset download", e)
+                msg = str(e).lower()
+                if "timeout" in msg or "network" in msg or "resolve" in msg:
+                    st.error("Network error while downloading the dataset. No data was loaded.")
+                elif "too large" in msg or "exceeded max size" in msg:
+                    st.error("The dataset is too large for a safe in-app load. No data was loaded.")
+                elif "allowlist" in msg or "blocked" in msg or "https" in msg:
+                    st.error("Download blocked by the dataset safety policy. No data was loaded.")
                 else:
-                    st.error(f"Download failed: {msg}")
+                    st.error("The dataset could not be downloaded. No data was loaded.")
 
         data = get_state(dl_key)
         meta = get_state(meta_key)
@@ -232,7 +234,8 @@ def render() -> None:
                     cells_list = list_cells_from_zip_bytes(data, inner_csv_hint=spec.inner_csv_hint, cell_column=spec.cell_id_column)
                     set_state(f"ods_cells_list_{spec.dataset_id}", cells_list)
                 except Exception as e:
-                    st.error(f"Schema/read error: {e}")
+                    report_internal("open dataset schema read", e)
+                    st.error("The dataset schema could not be read. No data was loaded.")
                     cells_list = []
             if cells_list:
                 default_cells = cells_list[:max_cells]
@@ -260,11 +263,12 @@ def render() -> None:
                     set_state("open_dataset_payload", payload)
                     st.success(f"Sample loaded ({payload['sample_info'].get('sample_rows',0)} rows, cells={payload['sample_info'].get('selected_cells',[])}).")
                 except Exception as e:
-                    msg = str(e)
-                    if "schema mismatch" in msg.lower() or "missing required columns" in msg.lower():
-                        st.error(f"Schema mismatch: {msg}")
+                    report_internal("open dataset sample", e)
+                    msg = str(e).lower()
+                    if "schema mismatch" in msg or "missing required columns" in msg:
+                        st.error("The dataset columns do not match the required schema. No data was loaded.")
                     else:
-                        st.error(f"Could not load sample: {msg}")
+                        st.error("The dataset sample could not be loaded. No data was loaded.")
 
         payload = get_state("open_dataset_payload")
         if payload:

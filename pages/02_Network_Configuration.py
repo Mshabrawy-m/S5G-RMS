@@ -19,6 +19,7 @@ from src.optimization.baseline_strategies import equal_allocation, rule_based_al
 from src.services.simulation_service import get_history_df, get_simulator, load_sim_config
 from src.simulation.models import SimConfig, SimulationError
 from src.ui.layout import require_real_data_ready, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 SLICE_TYPES = ["eMBB", "URLLC", "mMTC"]
 PATTERNS = ["constant", "periodic", "growth", "burst"]
@@ -281,7 +282,8 @@ def render() -> None:
                     for e in ve.errors:
                         st.write(f"- {e}")
                 except Exception as e:
-                    st.error(f"Import failed: {e}")
+                    report_internal("config import", e)
+                    st.error("Import failed. Check the file format and try again.")
 
     # Create scenario actions
     st.subheader("Create Scenario")
@@ -310,7 +312,8 @@ def render() -> None:
                     for e in ve.errors:
                         st.write(f"- {e}")
                 except SimulationError as se:
-                    st.error(f"Scenario creation refused: {se}")
+                    report_internal("scenario creation", se)
+                    st.error("Scenario creation was refused. Review the configuration and try again.")
     with create_cols[1]:
         imported = get_state("nc_imported_cfg")
         if st.button("Create scenario from imported JSON", disabled=imported is None):
@@ -324,7 +327,8 @@ def render() -> None:
                     st.success("Imported scenario loaded. History was reset.")
                     st.rerun()
                 except Exception as e:
-                    st.error(f"Failed to load imported config: {e}")
+                    report_internal("imported config load", e)
+                    st.error("The imported configuration could not be loaded.")
 
     # Scenario F explicit demo
     st.subheader("Scenario F — Infeasible Configuration (demo)")

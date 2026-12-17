@@ -22,6 +22,7 @@ from src.services.report_service import (
 )
 from src.services.simulation_service import get_history_df, get_kpis
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 
 def _collect_agent_runs() -> list:
@@ -184,7 +185,8 @@ def render() -> None:
             set_state("imported_report", imported)
             st.success("Report imported (marked as Imported).")
         except Exception as e:
-            st.error(f"Import rejected: {e}")
+            report_internal("report import", e)
+            st.error("The report could not be imported. Check the file and try again.")
 
     imported = get_state("imported_report")
     if isinstance(imported, dict):

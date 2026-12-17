@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from src.ui.safe_messages import report_internal
 from src.ui.theme import inject_css, render_simulation_badge
 
 
@@ -69,7 +70,8 @@ def workspace_badge() -> None:
             if not loaded:
                 err = info.get("error")
                 if err:
-                    st.error(f"Bundled real sample could not be loaded automatically: {err}")
+                    report_internal("bundled sample badge load", err)
+                    st.error("Bundled recorded sample could not be loaded. You can still upload your own data.")
                 st.warning(
                     "No real recorded data loaded in this workspace. Go to Traffic Analytics -> Open datasets / Upload, map columns, then activate replay. No generated traffic is used here.",
                     icon=":material/info:",
@@ -116,7 +118,8 @@ def require_real_data_ready(*, allow_without_data: bool = False) -> bool:
             return True
         err = (get_state("data_source_info") or {}).get("error")
         if err:
-            st.error(f"Bundled real sample could not be loaded automatically: {err}")
+            report_internal("real data ready guard", err)
+            st.error("Bundled recorded sample could not be loaded. You can still upload your own data.")
         st.warning(
             "Real Data workspace is active but no recorded data is loaded. "
             "Next step: go to **Traffic Analytics -> Open datasets / Upload**, map columns, then activate replay. "
