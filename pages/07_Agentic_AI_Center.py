@@ -192,7 +192,7 @@ def render() -> None:
     slice_type = st.selectbox("Slice (prediction)", ["(aggregate)", "eMBB", "URLLC", "mMTC"], index=0)
     slice_arg = None if slice_type == "(aggregate)" else slice_type
     include_prediction = st.checkbox("Orchestrator: include prediction", value=True)
-    include_compare = st.checkbox("Orchestrator: include strategy comparison (measured simulation)", value=False)
+    include_compare = st.checkbox("Orchestrator: include strategy comparison (simulated run)", value=False)
 
     if st.button("Run Agent", type="primary"):
         groq = GroqService() if unlocked else None

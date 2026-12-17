@@ -45,7 +45,7 @@ def render() -> None:
         st.caption(f"Scenario: {get_state('scenario_name')} | Step {sim.current_step}/{sim.cfg.steps} | Seed {sim.cfg.seed}")
 
     if df.empty:
-        st.warning("No simulation steps run yet. Run steps to see real per-slice metrics.", icon=":material/warning:")
+        st.warning("No simulation steps run yet. Run steps to see modeled per-slice metrics.", icon=":material/warning:")
         net = get_state("network")
         rows = []
         for cell in net.cells:
@@ -78,8 +78,8 @@ def render() -> None:
             cols[1].metric("Allocated PRBs", int(row["allocated_prb"]))
             cols[2].metric("Demand (Mbps)", f"{row['demand_mbps']:.2f}")
             cols[3].metric("Served (Mbps)", f"{row['served_mbps']:.2f}")
-            cols[4].metric("Latency (ms)", f"{row['latency_ms']:.2f}")
-            cols[5].metric("Utilization", f"{row['utilization']*100:.0f}%")
+            cols[4].metric("Modeled latency (ms)", f"{row['latency_ms']:.2f}")
+            cols[5].metric("Utilization (modeled)", f"{row['utilization']*100:.0f}%")
             cols[6].markdown(f"SLA status: {badge}", unsafe_allow_html=True)
             # SLA warning/violation context from detector
             if not alert_df.empty:
@@ -112,7 +112,7 @@ def render() -> None:
         st.plotly_chart(fig, width="stretch")
     with c_right:
         fig2 = px.line(df, x="step", y="latency_ms", color="slice_type", facet_col="cell_id",
-                       title="Latency proxy over time by slice/cell (ms)")
+                       title="Modeled latency proxy over time by slice/cell (ms)")
         fig2.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10))
         st.plotly_chart(fig2, width="stretch")
 

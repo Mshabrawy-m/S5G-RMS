@@ -232,7 +232,7 @@ def render_calibration() -> dict[str, Any] | None:
     """Step 5: explicit calibration review (magnitude vs shape)."""
     st.markdown("#### Step 5: Calibration review (explicit)")
     st.warning(
-        "Calibration rescales demand magnitude to modeled capacity assumptions; it does NOT create real congestion measurements. "
+        "Calibration rescales demand magnitude to modeled capacity assumptions; it does not create congestion observations. "
         "PRB count / spectral efficiency are user assumptions. Never applied silently.",
         icon=":material/tune:",
     )
@@ -249,7 +249,7 @@ def render_calibration() -> dict[str, Any] | None:
     with c2:
         eta = float(st.number_input("Assumed spectral efficiency (Mbps/PRB)", min_value=0.01, value=1.0, step=0.05, key=_k("cal_eta")))
     with c3:
-        target = float(st.number_input("Target peak utilization", min_value=0.05, max_value=0.99, value=0.75, step=0.05, key=_k("cal_target")))
+        target = float(st.number_input("Target peak modeled utilization", min_value=0.05, max_value=0.99, value=0.75, step=0.05, key=_k("cal_target")))
     _set("cal_prb", total_prb)
     _set("cal_eta", eta)
     _set("cal_target", target)

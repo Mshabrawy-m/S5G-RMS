@@ -95,7 +95,7 @@ def render() -> None:
                 st.rerun()
 
         if df.empty:
-            st.info("No simulation observations yet. Run steps to generate real traffic analytics.", icon=":material/info:")
+            st.info("No simulation observations yet. Run steps to generate simulated traffic analytics.", icon=":material/info:")
         else:
             st.subheader("Traffic Over Time")
             agg = df.groupby("step", as_index=False)[["demand_mbps", "served_mbps", "unserved_mbps"]].sum()

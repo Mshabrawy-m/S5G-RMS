@@ -227,7 +227,7 @@ def render() -> None:
                 reset_simulator(seed=int(get_state("sim_seed", 42) or 42), steps=int(get_state("sim_steps_total", 48) or 48), scenario=str(get_state("scenario_name", "Balanced Network (Demo)") or "Balanced Network (Demo)"))
                 run_steps(max(12, int(gen_steps)))
                 st.rerun()
-            st.caption("Prediction uses only in-memory simulator history. No real data ingestion.")
+            st.caption("Prediction uses only in-memory simulator history. No recorded data ingestion.")
 
     if df.empty:
         if is_real:
@@ -377,7 +377,7 @@ def render() -> None:
         st.dataframe(_display_mape(cmp_show), width="stretch", hide_index=True)
         st.caption(
             "MAE/RMSE/WAPE are reported for every evaluated model. Fallback rows are marked FALLBACK in the `result` "
-            "column (`status`/`fallback` explain why). MAPE is shown only when actuals are safely scaled; skipped cells "
+            "column (`status`/`fallback` explain why). MAPE is shown only when observed demand values are safely scaled; skipped cells "
             "display `n/a (near-zero actuals)` and `MAPE_note` gives the exact reason. Prefer WAPE/MAE/RMSE."
         )
 

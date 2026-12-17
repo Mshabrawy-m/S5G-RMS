@@ -66,7 +66,7 @@ def render() -> None:
     data_source_badge()
 
     if get_state("network") is None:
-        st.info("No scenario loaded. Load a demo scenario first (uses real simulator state).", icon=":material/info:")
+        st.info("No scenario loaded. Load a demo scenario first (uses simulator state).", icon=":material/info:")
         if st.button("Load Demo Scenario", type="primary"):
             reset_simulator(seed=42, steps=48, scenario="Balanced Network (Demo)")
             st.rerun()
@@ -97,13 +97,13 @@ def render() -> None:
     with right:
         with st.expander("Advanced Settings (objective & constraints)", expanded=False):
             w_unserved = st.number_input("Weight: unserved demand (Mbps)", min_value=0.0, value=float(base_profile.w_unserved), step=0.5)
-            w_latency = st.number_input("Weight: latency/load protection (PRB shortfall)", min_value=0.0, value=float(base_profile.w_latency), step=0.5)
+            w_latency = st.number_input("Weight: modeled latency/load protection (PRB shortfall)", min_value=0.0, value=float(base_profile.w_latency), step=0.5)
             w_imbalance = st.number_input("Weight: imbalance (L1 PRBs)", min_value=0.0, value=float(base_profile.w_imbalance), step=0.1)
             w_reconfig = st.number_input("Weight: reconfiguration (L1 PRBs)", min_value=0.0, value=float(base_profile.w_reconfig), step=0.1)
             reserved_urllc = st.number_input("Reserved URLLC PRBs (optional)", min_value=0, max_value=200, value=int(base_profile.reserved_urllc_prbs), step=1)
             use_max_change = st.checkbox("Limit max PRB change per slice", value=False)
             max_change = st.number_input("Max change per slice (PRBs)", min_value=0, max_value=200, value=20, step=1) if use_max_change else None
-            safe_load = st.slider("Latency safe-load factor", min_value=0.50, max_value=1.0, value=float(base_profile.latency_safe_load), step=0.05)
+            safe_load = st.slider("Modeled latency safe-load factor", min_value=0.50, max_value=1.0, value=float(base_profile.latency_safe_load), step=0.05)
     profile = _profile_from_ui(profile_name, w_unserved, w_latency, w_imbalance, w_reconfig, reserved_urllc, max_change, safe_load)
 
     # Constraints review
@@ -184,7 +184,7 @@ def render() -> None:
                 st.caption(f"Warning: {w}")
 
         # Expected KPI change
-        st.subheader("Expected KPI Change (model estimate, not measured run)")
+        st.subheader("Expected KPI Change (model estimate, not a simulator run result)")
         before = static_allocation(cfg, previous_allocations=prev_alloc, demands_by_cell=demands)
         rows = []
         keys = ["expected_unserved_mbps", "expected_avg_latency_ms", "expected_p95_latency_ms", "expected_throughput_mbps", "expected_utilization", "expected_sla_violation_rate"]
@@ -235,8 +235,8 @@ def render() -> None:
 
     # Optional predictive optimization integration (off by default)
     st.divider()
-    st.subheader("Predictive Optimization (Optional, measured)")
-    st.caption("Off by default. Uses predicted demand from the last forecast result (if available) as optimizer input. Comparison is measured with the real simulator on same scenario/seed/initial conditions.")
+    st.subheader("Predictive Optimization (Optional, simulated run)")
+    st.caption("Off by default. Uses predicted demand from the last forecast result (if available) as optimizer input. Comparison is run with the simulator on the same scenario/seed/initial conditions.")
     use_pred = st.checkbox("Use predicted demand for optimization (requires forecast from Prediction page)", value=False)
     pred_result = get_state("last_forecast_result")
     if use_pred:
@@ -262,7 +262,7 @@ def render() -> None:
                     if tc in pred_demands:
                         pred_demands[tc][ts] = pred_val
             st.caption(f"Using predicted demand for target {tgt}: mean horizon forecast={pred_val:.3f} Mbps (simulation forecast).")
-            if st.button("Run Reactive vs Predictive Comparison (measured)"):
+            if st.button("Run Reactive vs Predictive Comparison (simulated run)"):
                 # same conditions
                 base_sim_cmp = Simulator(cfg)
                 initial_alloc = {cid: dict(a) for cid, a in base_sim_cmp.allocations.items()}
@@ -292,25 +292,25 @@ def render() -> None:
                 cmp_df = pd.DataFrame(rows)
                 st.dataframe(cmp_df, width="stretch", hide_index=True)
                 fig = px.bar(cmp_df, x="strategy", y=["unserved_demand_mbps", "avg_latency_ms"], barmode="group",
-                             title="Measured: Static vs Reactive vs Predictive (same scenario/seed/initial conditions)")
+                             title="Simulated run: Static vs Reactive vs Predictive (same scenario/seed/initial conditions)")
                 st.plotly_chart(fig, width="stretch")
                 # measured statement
                 s_un = float(cmp_df.loc[cmp_df["strategy"] == "Static", "unserved_demand_mbps"].iloc[0])
                 r_un = float(cmp_df.loc[cmp_df["strategy"] == "Reactive optimized (current demand)", "unserved_demand_mbps"].iloc[0])
                 p_un = float(cmp_df.loc[cmp_df["strategy"] == "Predictive optimized (forecast demand)", "unserved_demand_mbps"].iloc[0])
                 if p_un < r_un - 1e-9:
-                    st.success(f"Measured result: predictive unserved demand ({p_un:.4f}) < reactive ({r_un:.4f}) on this run.")
+                    st.success(f"Simulated run result: predictive unserved demand ({p_un:.4f}) < reactive ({r_un:.4f}) on this run.")
                 elif p_un > r_un + 1e-9:
-                    st.info(f"Measured result: predictive gave no benefit vs reactive on this run (predictive {p_un:.4f} > reactive {r_un:.4f}).")
+                    st.info(f"Simulated run result: predictive gave no benefit vs reactive on this run (predictive {p_un:.4f} > reactive {r_un:.4f}).")
                 else:
-                    st.info(f"Measured result: predictive and reactive unserved demand were equal on this run ({p_un:.4f}).")
-                st.caption(f"Static unserved demand (measured): {s_un:.4f}. Results are simulation-only and scenario-specific.")
+                    st.info(f"Simulated run result: predictive and reactive unserved demand were equal on this run ({p_un:.4f}).")
+                st.caption(f"Static unserved demand (simulated run): {s_un:.4f}. Results are simulation-only and scenario-specific.")
 
     # Strategy comparison (same scenario/seed/initial conditions)
     st.divider()
     st.subheader("Strategy Comparison (same scenario, seed, initial conditions)")
-    st.caption("Runs Static/Equal/Rule-Based/Optimized on the same initial state and simulates N steps with the real Simulator. No gains claimed unless measured.")
-    comp_steps = st.number_input("Comparison steps (real simulation)", min_value=1, max_value=100, value=min(24, cfg.steps), step=1)
+    st.caption("Runs Static/Equal/Rule-Based/Optimized on the same initial state and simulates N steps with the simulator. No gains claimed beyond simulated results.")
+    comp_steps = st.number_input("Comparison steps (simulated run)", min_value=1, max_value=100, value=min(24, cfg.steps), step=1)
     if st.button("Run Strategy Comparison"):
         profiles = profile
         # initial allocations from a fresh simulator for same config
@@ -356,7 +356,7 @@ def render() -> None:
         comp_df = pd.DataFrame(rows)
         st.dataframe(comp_df, width="stretch", hide_index=True)
         fig = px.bar(comp_df, x="strategy", y=["unserved_demand_mbps", "avg_latency_ms"], barmode="group",
-                     title="Measured comparison (real simulator, same seed/config/initial conditions)")
+                     title="Simulated comparison (same seed/config/initial conditions)")
         st.plotly_chart(fig, width="stretch")
 
         # honest note
@@ -368,7 +368,7 @@ def render() -> None:
             static_row = comp_df[comp_df["strategy"] == "Static"].iloc[0]
             opt_row = comp_df[comp_df["strategy"].str.contains("Optimized")].iloc[0]
             better = float(opt_row["unserved_demand_mbps"]) <= float(static_row["unserved_demand_mbps"])
-            st.caption(f"Measured vs Static (same conditions): optimized unserved_demand_mbps {'<=' if better else '>'} static. No gains claimed beyond measured values above.")
+            st.caption(f"Simulated vs Static (same conditions): optimized unserved_demand_mbps {'<=' if better else '>'} static. No gains claimed beyond simulated values above.")
         set_state("last_strategy_comparison", comp_df)
 
 

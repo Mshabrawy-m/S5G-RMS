@@ -98,7 +98,7 @@ def render() -> None:
         )
 
     if kpis is None:
-        st.info("Simulation loaded but no steps have been run yet. Click **Run 1 Step** or **Run 10 Steps** to generate real KPI results.", icon=":material/info:")
+        st.info("Simulation loaded but no steps have been run yet. Click **Run 1 Step** or **Run 10 Steps** to generate simulated KPI results.", icon=":material/info:")
         total_cells = len(network.cells) if network else 0
         total_slices = sum(len(c.slices) for c in network.cells) if network else 0
         total_prbs = sum(c.total_prbs for c in network.cells) if network else 0
@@ -118,13 +118,13 @@ def render() -> None:
         overall = _overall_status(statuses)
         k1, k2, k3, k4, k5 = st.columns(5)
         with k1:
-            st.markdown(kpi_card("Avg Latency", f"{kpis['avg_latency_ms']:.2f} ms", "Simulated average"), unsafe_allow_html=True)
+            st.markdown(kpi_card("Modeled avg latency", f"{kpis['avg_latency_ms']:.2f} ms", "Simulated average"), unsafe_allow_html=True)
         with k2:
-            st.markdown(kpi_card("P95 Latency", f"{kpis['p95_latency_ms']:.2f} ms", "Simulated p95"), unsafe_allow_html=True)
+            st.markdown(kpi_card("Modeled p95 latency", f"{kpis['p95_latency_ms']:.2f} ms", "Simulated p95"), unsafe_allow_html=True)
         with k3:
             st.markdown(kpi_card("Throughput", f"{kpis['throughput_mbps']:.2f} Mbps", "Avg served per step"), unsafe_allow_html=True)
         with k4:
-            st.markdown(kpi_card("PRB Utilization", f"{kpis['prb_utilization']*100:.1f}%", "Used / allocated"), unsafe_allow_html=True)
+            st.markdown(kpi_card("PRB Utilization (modeled)", f"{kpis['prb_utilization']*100:.1f}%", "Used / allocated (modeled)"), unsafe_allow_html=True)
         with k5:
             st.markdown(kpi_card("Overall SLA", overall, f"Violation rate: {kpis['sla_violation_rate']*100:.1f}%"), unsafe_allow_html=True)
 
@@ -185,7 +185,7 @@ def render() -> None:
                         f'<div class="s5g-card-title">{row["slice_type"]}</div>'
                         f'<div class="s5g-card-value" style="font-size:1.2rem;">{int(row["allocated_prb"])} PRBs</div>'
                         f'<div class="s5g-card-sub">Demand: {row["demand_mbps"]:.1f} Mbps | Served: {row["served_mbps"]:.1f} Mbps<br>'
-                        f'Latency: {row["latency_ms"]:.2f} ms | Util: {row["utilization"]*100:.0f}%</div>'
+                        f'Modeled latency: {row["latency_ms"]:.2f} ms | Modeled util: {row["utilization"]*100:.0f}%</div>'
                         f'<div style="margin-top:0.5rem;">{badge}</div></div>',
                         unsafe_allow_html=True,
                     )
@@ -195,7 +195,7 @@ def render() -> None:
                        "utilization", "latency_ms", "packet_loss", "sla_status"]].copy()
         show["utilization"] = (show["utilization"] * 100).round(1)
         show["packet_loss"] = (show["packet_loss"] * 100).round(2)
-        show = show.rename(columns={"utilization": "utilization_%", "packet_loss": "packet_loss_%", "sla_status": "status"})
+        show = show.rename(columns={"utilization": "modeled_utilization_%", "packet_loss": "packet_loss_%", "sla_status": "status"})
         st.dataframe(show, width="stretch", hide_index=True)
 
         chart1, chart2 = st.columns(2)
@@ -207,11 +207,11 @@ def render() -> None:
         with chart2:
             util = df.groupby("step", as_index=False)["utilization"].mean()
             util["utilization_pct"] = util["utilization"] * 100
-            fig2 = px.line(util, x="step", y="utilization_pct", title="Average Utilization (%)")
+            fig2 = px.line(util, x="step", y="utilization_pct", title="Modeled PRB utilization (%)")
             fig2.update_layout(height=320, margin=dict(l=10, r=10, t=40, b=10))
             st.plotly_chart(fig2, width="stretch")
     else:
-        st.caption("Run simulation steps to see real charts and slice status.")
+        st.caption("Run simulation steps to see modeled charts and slice status.")
 
     with st.expander("Scenario details"):
         net = get_state("network")

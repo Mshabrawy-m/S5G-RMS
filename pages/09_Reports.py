@@ -36,7 +36,7 @@ def render() -> None:
     setup_page("Reports & Export")
     if not require_real_data_ready():
         st.stop()
-    page_header("Reports & Export", "Export real simulation results (reproducible, no secrets).")
+    page_header("Reports & Export", "Export stored simulation results (reproducible, no secrets).")
     data_source_badge()
 
     history_df = get_history_df()
@@ -54,7 +54,7 @@ def render() -> None:
         st.info(
             "No reportable results yet. Run at least one of: Simulation Lab (steps), "
             "Simulation Lab strategy comparison / multi-seed experiment, or Agentic AI Center workflow. "
-            "Reports are generated only from real stored simulation results.",
+            "Reports are generated only from stored simulation results.",
             icon=":material/info:",
         )
 
@@ -85,7 +85,7 @@ def render() -> None:
             ],
         }
 
-    st.subheader("Build report (real results only)")
+    st.subheader("Build report (stored simulation results only)")
     available_sections = ["summary", "kpis", "alerts", "forecast", "optimization", "strategy_comparison", "multi_seed", "agent_runs"]
     default_sections = [s for s in ["summary", "kpis", "strategy_comparison", "multi_seed", "agent_runs"] if s != "agent_runs" or agent_runs]
     selected = st.multiselect("Sections to include", available_sections, default=default_sections)
@@ -172,7 +172,7 @@ def render() -> None:
                                file_name="s5g_rms_multiseed_aggregates.csv", mime="text/csv")
 
     if agent_runs:
-        st.caption("Agent summaries are labeled AI-generated explanation (not a measured result). Numbers come from deterministic simulation outputs.")
+        st.caption("Agent summaries are labeled AI-generated explanation (not a network measurement). Numbers come from deterministic simulation outputs.")
 
     st.divider()
     st.subheader("Import report JSON (strict validation)")

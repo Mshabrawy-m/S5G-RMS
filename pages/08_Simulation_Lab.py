@@ -119,8 +119,8 @@ def _render_existing_controls() -> None:
 
     if kpis:
         k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("Avg latency (ms)", f"{kpis['avg_latency_ms']:.2f}")
-        k2.metric("P95 latency (ms)", f"{kpis['p95_latency_ms']:.2f}")
+        k1.metric("Modeled avg latency (ms)", f"{kpis['avg_latency_ms']:.2f}")
+        k2.metric("Modeled p95 latency (ms)", f"{kpis['p95_latency_ms']:.2f}")
         k3.metric("Throughput (Mbps)", f"{kpis['throughput_mbps']:.2f}")
         k4.metric("SLA violation rate", f"{kpis['sla_violation_rate']*100:.1f}%")
         k5.metric("Unserved demand (Mbps)", f"{kpis['unserved_demand_mbps']:.2f}")
@@ -129,7 +129,7 @@ def _render_existing_controls() -> None:
         st.info("No steps executed yet. Use Step or Start to generate simulation observations.", icon=":material/info:")
         return
 
-    st.subheader("KPI Trends (Real Simulation Output)")
+    st.subheader("KPI Trends (Modeled Simulation Output)")
     t1, t2 = st.columns(2)
     with t1:
         agg = df.groupby("step", as_index=False)[["demand_mbps", "served_mbps", "unserved_mbps"]].sum()
@@ -138,14 +138,14 @@ def _render_existing_controls() -> None:
         st.plotly_chart(fig, width="stretch")
     with t2:
         lat = df.groupby(["step", "slice_type"], as_index=False)["latency_ms"].mean()
-        fig2 = px.line(lat, x="step", y="latency_ms", color="slice_type", title="Average latency by slice type (ms)")
+        fig2 = px.line(lat, x="step", y="latency_ms", color="slice_type", title="Modeled latency by slice type (ms)")
         st.plotly_chart(fig2, width="stretch")
 
     t3, t4 = st.columns(2)
     with t3:
         util = df.groupby(["step", "cell_id"], as_index=False)["utilization"].mean()
         util["utilization_pct"] = util["utilization"] * 100
-        fig3 = px.line(util, x="step", y="utilization_pct", color="cell_id", title="Utilization by cell (%)")
+        fig3 = px.line(util, x="step", y="utilization_pct", color="cell_id", title="Modeled utilization by cell (%)")
         st.plotly_chart(fig3, width="stretch")
     with t4:
         sla = df.copy()
@@ -196,7 +196,7 @@ def _render_strategy_comparison() -> None:
     show = [c for c in ["strategy", "feasible", "avg_latency_ms", "p95_latency_ms", "throughput_mbps", "sla_violation_rate", "unserved_demand_mbps", "comparison_note"] if c in df.columns]
     st.dataframe(df[show], width="stretch", hide_index=True)
     fig = px.bar(df, x="strategy", y=["unserved_demand_mbps", "avg_latency_ms"], barmode="group",
-                 title="Measured comparison (simulation): unserved demand and latency")
+                 title="Simulated comparison: unserved demand and modeled latency")
     st.plotly_chart(fig, width="stretch")
     # explicit no-benefit callout
     for _, row in df.iterrows():
@@ -252,13 +252,13 @@ def _render_multi_seed() -> None:
         for per in rec.get("per_seed", []):
             st.markdown(f"**Seed {per.get('scenario_seed')}**")
             st.dataframe(comparison_results_to_df(per), width="stretch", hide_index=True)
-    st.caption("Aggregate values are mean/std/min/max over measured per-seed simulator KPIs.")
+    st.caption("Aggregate values are mean/std/min/max over per-seed simulator KPIs.")
 
 
 def _render_live_replay_controls() -> None:
     """Live Replay of recorded data (not a live network feed). Additive, rerun-based."""
     st.divider()
-    st.subheader("Live Replay (Recorded Data)")
+    st.subheader("Recorded-demand Replay")
     st.caption(
         "Replay of recorded data (not a live network feed). "
         "Steps through recorded demand deterministically; KPIs/latency/capacity remain modeled. "
@@ -271,7 +271,7 @@ def _render_live_replay_controls() -> None:
     info = get_state("data_source_info") or {}
     is_recorded = info.get("mode") == "user_provided"
     if not is_recorded:
-        st.info("Live Replay controls are available when a recorded user-provided dataset is active (demand replay). Current source is simulated.")
+        st.info("Recorded-demand Replay controls are available when a recorded user-provided dataset is active (demand replay). Current source is simulated.")
     else:
         st.success("Active source: recorded user-provided demand (replay). Not a live network feed.")
 
