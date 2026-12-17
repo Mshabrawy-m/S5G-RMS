@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-17 - Audit and P0 product-safety fixes
+
+### Added
+- `docs/AUDIT.md`: full audit tables (A leaks, B Real workspace, C function timings, D load/resources, E public-deployment risks, F prioritized backlog) with measured local timings and Cloud estimates.
+- `src/ui/safe_messages.py`: `report_internal()` logs exception type and redacted detail server-side; user widgets never receive raw exceptions or paths.
+- `src/services/ai_access.py` + `AppSettings.ai_access_required` (default `True`): AI summaries are disabled on public deployments until an `APP_ACCESS_CODE` secret is configured and entered in-session.
+- Tests: `tests/test_user_facing_safety.py` (4) and `tests/test_ai_access_gate.py` (4).
+
+### Fixed
+- Removed developer-only text from the product: AI manual-test checklist and secret-variable names, benchmark generator command/path, library/function names in About, repo paths in attribution, and Groq status messages exposing configuration names.
+- Replaced raw exception text in all user-facing error widgets with friendly messages; validation-reason bullets were preserved as actionable domain messages.
+- Removed the misleading "Forecasts use real simulator history only" label in Real-mode Prediction.
+- AI run buttons no longer create a Groq client while the access gate is locked; deterministic workflows remain available.
+
+### Changed
+- Updated one existing benchmark-section test to assert provenance labels (`Source:` / `SHA-256`) rather than the removed `docs/results.json` path.
+
+### Commits
+- `a4a3f64`, `501e78f`, `0c288b4` (branch `dev`) plus a test-alignment commit. Full suite after fixes: **248 passed in 118.16s**.
+
 ## 2026-12-14 - Honest percentage metrics, seasonal-naive baseline, regenerated benchmark
 
 ### Fixed
