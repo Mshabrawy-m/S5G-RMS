@@ -109,7 +109,9 @@ def require_real_data_ready(*, allow_without_data: bool = False) -> bool:
         if not loaded and not allow_without_data:
             try:
                 from src.services.simulation_service import auto_activate_bundled_real_data
-                auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
+                # First switch to Real can parse/map the verified sample; show progress.
+                with st.spinner("Preparing verified recorded sample (first load may take a few seconds)..."):
+                    auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
                 info = get_state("data_source_info") or {}
                 loaded = bool(get_state("real_data_loaded")) or bool(info.get("loaded")) or bool(get_state("replay_payload"))
             except Exception:

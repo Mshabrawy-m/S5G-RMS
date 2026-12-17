@@ -356,7 +356,8 @@ def render_data_source_selector() -> None:
         c1, c2 = st.columns(2)
         with c1:
             if st.button("Load bundled sample (recorded demand)", key=_k("load_bundled")):
-                sim = auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
+                with st.spinner("Preparing verified recorded sample..."):
+                    sim = auto_activate_bundled_real_data(seed=int(get_state("sim_seed", 42) or 42))
                 if sim is not None:
                     st.success("Bundled recorded sample loaded in Real workspace. KPIs remain modeled.")
                     st.rerun()

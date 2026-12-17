@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import pandas as pd
+import streamlit as st
 
 from dataclasses import replace
 
@@ -241,11 +242,10 @@ def build_recorded_series_from_sample(data: bytes, *, mapping: Optional[ColumnMa
     ]].sort_values(["step", "cell_id", "slice_type"]).reset_index(drop=True)
 
 
-def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) -> Dict[str, Any]:
-    """Load + verify + map bundled sample and return activation payload.
-
-    Applies documented default calibration (magnitude rescale via eta suggestion; shape preserved).
-    """
+def _load_bundled_sample_payload_uncached(
+    root: Optional[Path] = None, *, seed: int = 42, max_sim_steps: Optional[int] = None
+) -> Dict[str, Any]:
+    """Uncached load + verify + map (kept separate so the SHA key is explicit)."""
     root = root or _root()
     prov_file = verify_bundled_sample(root)
     sample = bundled_sample_path(root)
@@ -258,7 +258,7 @@ def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) 
     # The committed sample spans the full window; the app caps simulation steps, so map
     # only the first N unique timestamps (replay can never exceed the cap). SHA-256 above
     # is verified against the full committed file, not this in-memory slice.
-    max_steps = int(get_settings().max_sim_steps)
+    max_steps = int(max_sim_steps if max_sim_steps is not None else get_settings().max_sim_steps)
     data_for_mapping, total_unique_ts, kept_unique_ts = _slice_sample_to_max_steps(data, max_steps=max_steps)
 
     mapping = ColumnMapping(**{**DEFAULT_BUNDLED_MAPPING.__dict__})
@@ -372,3 +372,28 @@ def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) 
         "scenario_name": "Real Data (Bundled Sample - Replay)",
         "data_source_info": data_source_info,
     }
+
+
+@st.cache_data(show_spinner=False)
+def _bundled_payload_cached(sample_sha256: str, seed: int, max_sim_steps: int, root_str: str) -> Dict[str, Any]:
+    """Cache the mapped payload by verified sample SHA (not file mtime)."""
+    return _load_bundled_sample_payload_uncached(
+        Path(root_str), seed=int(seed), max_sim_steps=int(max_sim_steps)
+    )
+
+
+def load_bundled_sample_payload(root: Optional[Path] = None, *, seed: int = 42) -> Dict[str, Any]:
+    """Verify the sample (every call) and return the SHA-keyed cached payload.
+
+    Verification stays outside the cache so a modified/corrupt file is still
+    rejected even when the same provenance SHA was seen earlier.
+    """
+    root = root or _root()
+    prov_file = verify_bundled_sample(root)
+    sha = str(prov_file.get("_verified_sample_sha256") or prov_file.get("sample_sha256") or "")
+    return _bundled_payload_cached(sha, int(seed), int(get_settings().max_sim_steps), str(root))
+
+
+def clear_bundled_payload_cache() -> None:
+    """Clear the cached mapped payload (tests / explicit admin use only)."""
+    _bundled_payload_cached.clear()

@@ -14,7 +14,6 @@ from src.core.state_manager import get_active_workspace, get_state, init_state, 
 from src.ml.evaluation import format_mape_display
 from src.ml.traffic_predictor import (
     clear_forecast_cache,
-    compare_models_on_series,
     forecast_cell_aggregate,
     forecast_cell_slice,
 )
@@ -24,6 +23,14 @@ from src.services.simulation_service import (
     get_recorded_series_df,
     reset_simulator,
     run_steps,
+)
+from src.services.prediction_comparison import (
+    DEFAULT_COMPARISON_MODELS,
+    cached_compare_all_cells,
+    cached_compare_models,
+    clear_comparison_cache,
+    settings_params,
+    workspace_data_key,
 )
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.safe_messages import report_internal
@@ -67,18 +74,6 @@ def _run_one(df, *, cell_id, slice_type, horizon, settings, model_name, window, 
     if slice_type is None:
         return forecast_cell_aggregate(df, **kwargs)
     return forecast_cell_slice(df, slice_type=slice_type, **kwargs)
-
-
-def _comparison_rows(df, *, cell_id, slice_type, horizon, settings, window, dl_budget,
-                     test_fraction=None, models=None):
-    """Compare models on the same chronological holdout (identical split/horizon/n_test)."""
-    series, target = _series_for_target(df, cell_id=cell_id, slice_type=slice_type)
-    comparison_models = models or ["last_value", "moving_average", "seasonal_naive", "random_forest", "gru", "tcn"]
-    cmp_df = compare_models_on_series(
-        series, target=target, settings=settings, window=int(window), dl_budget=dl_budget,
-        models=comparison_models, test_fraction=test_fraction,
-    )
-    return cmp_df, {}
 
 
 def _torch_available() -> bool:
@@ -318,15 +313,33 @@ def render() -> None:
         st.caption("Uncertainty (when training): residual-based validation range (not confidence). Pretrained artifacts include metadata but no residual range.")
         st.caption("Never tune on the test period. Comparison uses the SAME chronological holdout, SAME n_test, and SAME one-step walk-forward evaluation for all models (baselines included).")
 
-    run_cols = st.columns(3)
+    # Default comparison is always the selected cell. The all-cells (8-cell for the
+    # bundled sample) run is explicit and cached by workspace + data SHA + params.
+    workspace, data_sha = workspace_data_key(df)
+    params = settings_params(settings)
+    dl_budget_json = json.dumps(dl_budget, sort_keys=True)
+    comparison_models = tuple(
+        ["last_value", "moving_average", "seasonal_naive", "random_forest", "hist_gradient_boosting"]
+        if is_real and not dl_ok else DEFAULT_COMPARISON_MODELS
+    )
+    comparison_fraction = float(test_fraction) if test_fraction is not None else None
+    n_cells = int(df["cell_id"].nunique()) if not df.empty else 0
+
+    run_cols = st.columns(4)
     with run_cols[0]:
         run_clicked = st.button("Run Forecast", type="primary")
     with run_cols[1]:
         compare_clicked = st.button("Compare models (same split)")
     with run_cols[2]:
+        all_cells_clicked = st.button(
+            f"Compare all cells ({n_cells}-cell run)" if n_cells else "Compare all cells",
+            help="Explicit full benchmark; cached after the first run for identical data and settings.",
+        )
+    with run_cols[3]:
         if st.button("Clear forecast cache"):
             clear_forecast_cache()
-            st.info("Forecast cache cleared.")
+            clear_comparison_cache()
+            st.info("Forecast and comparison caches cleared.")
 
     artifact_arg = artifact_dir if (load_pretrained and artifact_dir) else None
     if load_pretrained and artifact_dir and not os.path.exists(artifact_dir):
@@ -341,22 +354,28 @@ def render() -> None:
         st.rerun()
 
     if compare_clicked:
-        with st.spinner("Running model comparison on the same series/horizon (capped)..."):
-            available_models = (
-                ["last_value", "moving_average", "seasonal_naive", "random_forest", "hist_gradient_boosting"]
-                if is_real and not dl_ok else None
+        series, _ = _series_for_target(df, cell_id=cell_id, slice_type=slice_type)
+        with st.spinner("Running model comparison on the selected series (cached for identical inputs)..."):
+            cmp_df = cached_compare_models(
+                workspace, data_sha, params, series, target_label, int(window),
+                dl_budget_json, comparison_models, comparison_fraction,
             )
-            cmp_df, cmp_results = _comparison_rows(df, cell_id=cell_id, slice_type=slice_type, horizon=horizon, settings=settings, window=int(window), dl_budget=dl_budget,
-                                                   test_fraction=test_fraction, models=available_models)
         set_state("last_model_comparison_df", cmp_df.to_dict("records"))
         set_state("last_model_comparison_target", target_label)
         set_state("last_model_comparison_source", source_label)
         set_state("last_model_comparison_test_fraction", float(test_fraction))
-        # keep the selected model result as last_forecast_result for optimizer integration
-        if model_name in cmp_results:
-            set_state("last_forecast_result", cmp_results[model_name])
-            set_state("last_forecast_window", int(window))
-            set_state("last_forecast_target", {"cell_id": cell_id, "slice_type": slice_type, "target_label": target_label})
+        st.rerun()
+
+    if all_cells_clicked:
+        with st.spinner(f"Running the {n_cells}-cell comparison (cached after the first run)..."):
+            cmp_df = cached_compare_all_cells(
+                workspace, data_sha, params, df, int(window),
+                dl_budget_json, comparison_models, comparison_fraction,
+            )
+        set_state("last_model_comparison_df", cmp_df.to_dict("records"))
+        set_state("last_model_comparison_target", f"All cells ({n_cells})")
+        set_state("last_model_comparison_source", source_label)
+        set_state("last_model_comparison_test_fraction", float(test_fraction))
         st.rerun()
 
     cmp_records = get_state("last_model_comparison_df")

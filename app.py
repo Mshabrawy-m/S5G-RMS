@@ -16,7 +16,9 @@ st.set_page_config(
 from src.core.state_manager import get_active_workspace, set_active_workspace
 from src.core.workspace import WORKSPACE_LABELS, WORKSPACES
 
-init_state()
+st.caption("First load may take a few seconds while the app initializes; later pages are faster.")
+with st.spinner("Starting S5G-RMS (first load may take a few seconds)..."):
+    init_state()
 
 # Workspace switcher (Slice 11) - isolated sim/real workspaces.
 with st.sidebar:
@@ -61,5 +63,6 @@ pages = [
     st.Page("pages/10_About_Help.py", title="About & Help", icon="ℹ️"),
 ]
 
-pg = st.navigation(pages)
+with st.spinner("Preparing navigation..."):
+    pg = st.navigation(pages)
 pg.run()
