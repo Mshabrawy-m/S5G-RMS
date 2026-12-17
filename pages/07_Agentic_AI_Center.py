@@ -19,6 +19,7 @@ from src.agents.workflows import (
     run_sla_validation_agent,
 )
 from src.core.state_manager import get_state, init_state, set_state
+from src.services.ai_access import access_code_configured, access_required, is_unlocked, try_unlock
 from src.services.groq_service import GroqService, get_groq_config, groq_available
 from src.services.simulation_service import ensure_simulator, get_simulator
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
@@ -124,16 +125,29 @@ def render() -> None:
     setup_page("Agentic AI Control Center")
     if not require_real_data_ready():
         st.stop()
-    page_header("Agentic AI Control Center", "Tool-driven simulation workflows (Groq optional, deterministic core).")
+    page_header("Agentic AI Control Center", "Tool-driven simulation workflows (AI summaries optional, deterministic core).")
     data_source_badge()
 
-    ok, msg = groq_available()
-    cfg = get_groq_config()
-    if ok:
-        st.success(f"AI status: available (model configured: {bool(cfg.get('has_model'))}). LLM is used only for summaries/explanations.")
+    unlocked = is_unlocked()
+    if not unlocked:
+        if access_required() and access_code_configured():
+            with st.expander("Enable AI summaries"):
+                entered = st.text_input("AI access code", type="password", key="ai_access_code_input")
+                if st.button("Unlock AI"):
+                    if try_unlock(entered):
+                        st.rerun()
+                    st.error("Incorrect access code.")
+        else:
+            st.warning("AI summaries are disabled for public deployments. Deterministic tools remain available.")
+        st.caption("LLM calls are off until AI access is unlocked.")
     else:
-        st.warning(msg)
-    st.caption(f"Session LLM calls used: {_session_calls()} (cap enforced in service).")
+        ok, msg = groq_available()
+        cfg = get_groq_config()
+        if ok:
+            st.success(f"AI status: available (model configured: {bool(cfg.get('has_model'))}). LLM is used only for summaries/explanations.")
+        else:
+            st.warning(msg)
+        st.caption(f"Session LLM calls used: {_session_calls()} (cap enforced in service).")
 
     sim = get_simulator()
     if sim is None and get_state("network") is None:
@@ -181,7 +195,7 @@ def render() -> None:
     include_compare = st.checkbox("Orchestrator: include strategy comparison (measured simulation)", value=False)
 
     if st.button("Run Agent", type="primary"):
-        groq = GroqService()
+        groq = GroqService() if unlocked else None
         session_calls = _session_calls()
         if agent_kind == "Monitoring":
             run = run_monitoring_agent(request=request, window=int(horizon), groq=groq, session_calls=session_calls)

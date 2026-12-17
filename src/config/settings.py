@@ -66,6 +66,10 @@ class AppSettings:
     csv_max_bytes: int = 2_000_000
     csv_max_rows: int = 5000
 
+    # Public-deployment safety: AI/LLM features stay off until an access code is
+    # configured and entered (or a deployer explicitly disables this gate).
+    ai_access_required: bool = True
+
     # Demo
     demo_seed: int = DEMO_SEED
 
