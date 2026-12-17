@@ -19,7 +19,7 @@ from src.agents.workflows import (
     run_sla_validation_agent,
 )
 from src.core.state_manager import get_state, init_state, set_state
-from src.services.ai_access import access_code_configured, access_required, is_unlocked, try_unlock
+from src.services.ai_access import access_code_configured, access_required, is_unlocked, retry_after_seconds, try_unlock
 from src.services.groq_service import GroqService, get_groq_config, groq_available
 from src.services.simulation_service import ensure_simulator, get_simulator
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
@@ -134,9 +134,17 @@ def render() -> None:
             with st.expander("Enable AI summaries"):
                 entered = st.text_input("AI access code", type="password", key="ai_access_code_input")
                 if st.button("Unlock AI"):
-                    if try_unlock(entered):
+                    wait = retry_after_seconds()
+                    if wait:
+                        st.warning(f"Too many attempts. Try again in {wait} seconds.")
+                    elif try_unlock(entered):
                         st.rerun()
-                    st.error("Incorrect access code.")
+                    else:
+                        wait = retry_after_seconds()
+                        if wait:
+                            st.warning(f"Too many attempts. Try again in {wait} seconds.")
+                        else:
+                            st.error("Incorrect access code.")
         else:
             st.warning("AI summaries are disabled for public deployments. Deterministic tools remain available.")
         st.caption("LLM calls are off until AI access is unlocked.")
