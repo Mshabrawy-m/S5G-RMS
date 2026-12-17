@@ -160,7 +160,7 @@ def test_torch_absent_shows_banner_and_offline_benchmark_section(monkeypatch):
     assert any("Offline benchmark" in s.value for s in at.subheader)
     captions = "\n".join(c.value for c in at.caption)
     assert "read-only" in captions.lower()
-    assert "docs/results.json" in captions
+    assert "Source:" in captions and "SHA-256" in captions
     assert "n_cells" in captions and "n_test" in captions
     assert "not a general performance claim" in captions.lower() or "one operator" in captions.lower()
 
