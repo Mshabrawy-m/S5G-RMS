@@ -45,14 +45,14 @@ traffic demand, PRB allocation, and KPI outcomes inside a deterministic Python s
 - Export the report JSON/CSV/Markdown; it includes reproducibility metadata, assumptions, and limitations.
 
 ### Optimizer assumptions (simulation-only)
-- The optimizer uses a constraint-aware integer MILP (`scipy.optimize.milp`, HiGHS) over PRB variables.
+- The optimizer uses a constraint-aware integer optimization method over PRB variables.
 - Hard constraints: integer PRBs, per-slice min/max, per-cell budget, optional URLLC reservation, optional max change. Infeasible proposals are rejected; previous allocation is kept.
 - Objective is a weighted linearized sum (unserved demand + latency/load proxy + imbalance + reconfiguration). Latency is a PRB-sufficiency proxy.
 - Same inputs/config/seed/demands => same optimizer result.
 
 ### Safety & Groq (optional)
-- Set `GROQ_API_KEY` and `GROQ_MODEL` in Streamlit secrets or environment (names only; never commit values).
-- Core app works with no Groq key (AI unavailable/fallback shown as text).
+- AI summaries are optional and require deployment configuration.
+- Core app works without AI (unavailable/fallback shown as text).
 - LLM never invents/computes/applies allocations or KPIs; mutating apply requires human approval + deterministic validation.
 """
 )
@@ -82,7 +82,7 @@ The Real Data workspace includes a small deterministic bundled sample derived fr
 
 **What the sample is:** a modified subset (selected sectors/time window; mapping-needed columns only) of
 `Dataset_01.zip / Dataset_01_NR_1800.csv`. Anonymised IDs preserved as provided; timestamps UTC; no imputation/synthetic values added.
-See `data/samples/NOTICE.md` and `data/samples/SAMPLE_PROVENANCE.json` for exact provenance/SHA-256.
+See the bundled notice and provenance files for exact provenance/SHA-256.
 
 **Honest use:** recorded demand input only. Not a live network feed, not real operator control.
 Latency/SLA/PRB capacity/KPIs in S5G-RMS remain modeled. The full dataset can still be downloaded

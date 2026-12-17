@@ -26,6 +26,7 @@ from src.services.simulation_service import (
     run_steps,
 )
 from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.safe_messages import report_internal
 
 
 def _series_options(df: pd.DataFrame) -> list[tuple[str, str, str | None]]:
@@ -98,23 +99,19 @@ def _render_offline_benchmark() -> None:
     st.subheader("Offline benchmark (precomputed, read-only)")
     path = _benchmark_path()
     if not path.exists():
-        st.info(
-            "No precomputed benchmark found at `docs/results.json`. No numbers are shown. "
-            "Generate it locally on a machine with the required dependencies:"
-        )
-        st.code("python scripts/benchmark_real_forecast.py --output docs/results.json", language="bash")
-        st.caption("The generated file is committed with the source/dataset provenance and is displayed here read-only.")
+        st.info("No precomputed benchmark is available in this deployment. No numbers are shown.")
         return
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
-        st.error(f"Could not read {path}: {exc}. No benchmark numbers are shown.")
+        report_internal("offline benchmark read", exc)
+        st.error("The precomputed benchmark could not be read. No numbers are shown.")
         return
 
     dataset = data.get("dataset") or {}
     split = data.get("split") or {}
     st.caption(
-        f"Benchmark file: docs/results.json. Source: {data.get('source') or path}. "
+        f"Source: {data.get('source') or 'bundled dataset'}. "
         f"Date (UTC): {data.get('generated_at_utc')}. "
         f"Dataset provenance: {dataset.get('name') or dataset.get('source_name') or 'see dataset fields'} "
         f"(SHA-256: {dataset.get('sample_sha256') or 'n/a'}). "
@@ -386,7 +383,7 @@ def render() -> None:
 
     res = get_state("last_forecast_result")
     if res is None:
-        st.info("Select a target and click **Run Forecast**. Forecasts use real simulator history only.", icon=":material/info:")
+        st.info("Select a target and click **Run Forecast**. Forecasts use the active data source shown above.", icon=":material/info:")
         return
 
     # Chart: history + prediction

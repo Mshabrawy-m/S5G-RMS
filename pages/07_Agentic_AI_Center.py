@@ -225,16 +225,6 @@ def render() -> None:
             set_state("last_agent_run", None)
             st.rerun()
 
-    with st.expander("Manual test checklist (live Groq / requires user key)"):
-        st.markdown("""
-- Set `GROQ_API_KEY` and `GROQ_MODEL` in `.streamlit/secrets.toml` or environment (local only; never commit).
-- Restart Streamlit and confirm AI status shows available.
-- Run Monitoring agent: verify tool-call table shows real tools and summary is simulation-labeled.
-- Run Orchestrator with prediction+comparison: verify proposal appears, validator result shown, no auto-apply.
-- Click Approve & Apply Proposal: allocation changes only after click and passes validator.
-- Remove key / set invalid model: confirm deterministic fallback message and core pages still work.
-- Confirm no secrets appear in run history/export/debug output.
-""")
 
 
 render()

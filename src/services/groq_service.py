@@ -67,11 +67,11 @@ def get_groq_config() -> Dict[str, Any]:
 def groq_available() -> tuple[bool, str]:
     cfg = get_groq_config()
     if Groq is None:
-        return False, "Groq SDK is not installed. Deterministic agents still work."
+        return False, "AI summaries are unavailable in this deployment. Deterministic tools still work."
     if not cfg["has_key"]:
-        return False, "AI unavailable: GROQ_API_KEY not configured. Core simulator/optimizer work without LLM."
+        return False, "AI summaries are unavailable in this deployment. Deterministic tools still work."
     if not cfg["has_model"]:
-        return False, "AI unavailable: GROQ_MODEL not configured in secrets/env. Set a supported model ID."
+        return False, "AI summaries are unavailable in this deployment. Deterministic tools still work."
     return True, "AI available (Groq configured)."
 
 
@@ -87,7 +87,7 @@ def _safe_error(err: Exception) -> tuple[str, str]:
     msg = str(err)
     lower = (name + " " + msg).lower()
     if "auth" in lower or "401" in lower or "invalid api key" in lower:
-        return "auth_error", "AI unavailable: authentication failed. Check GROQ_API_KEY."
+        return "auth_error", "AI authentication is unavailable. Deterministic fallback available."
     if "rate" in lower or "429" in lower:
         return "rate_limit", "AI rate-limited (429). Try again later or reduce calls."
     if "timeout" in lower or "timed out" in lower:
