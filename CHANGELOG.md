@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-18 - Readable UI, Real-control cleanup, 8-cell re-measurement
+
+### Added
+- `src/ui/layout.py`: `real_workspace_active()` and `friendly_table()` shared helpers. `tests/test_no_raw_ui_dumps.py` is an AST guard that fails on `st.json` and dict/list arguments to `st.write`/`st.code`/`st.text`, with an explicit empty `ALLOWED_RAW_DUMPS` allowlist. `tests/test_real_ui_clean.py` pins the new Data source strings and hiding of demo controls in the Real workspace.
+
+### Changed
+- Replaced the raw Data source dict dump with a human card in `src/ui/real_data_wizard.py`: title `Slovak commercial mobile network counters (Zenodo 17815388)`, exact line `Recorded demand from a commercial mobile network in Slovakia, 15-min counters`, compact `Rows` / `Sectors` / `Period (UTC)` / `CC BY 4.0`, clickable `doi:10.1038/s41597-026-07723-0` and `doi:10.5281/zenodo.17815388`, plus `How to cite` and `Technical details` expanders. Full technical provenance remains in exported reports.
+- Swept `pages/` and `src/ui/` for raw UI dumps: quality/calibration/schema/dataset/report/tool-call details now use labeled tables, metrics, captions and curated preview rows. Validation-error bullets (`st.write(f"- {e}")`) remain as actionable domain messages.
+- Machine-readable import/export/download surfaces (config JSON, report JSON/Markdown/CSV, example CSV) now live inside expanders; no raw machine-readable text is shown inline.
+- Hid simulator-only Load Demo Scenario, seed, scenario presets, traffic-event presets and contradictory "simulation" wording in the Real workspace across pages 01-08; Simulated workspace behavior is unchanged.
+- Updated `tests/test_real_data_wizard_ui.py` to assert the friendly "Quality checks" table instead of raw JSON.
+
+### Performance (measure only, no refactor)
+- 8-cell comparison re-measured with 1,343 steps/cell, models `last_value`, `moving_average`, `random_forest`, `hist_gradient_boosting`, `window=3`, `test_fraction=0.2`, `n_test=269`, cache cleared before each run, same process. Cold runs: **28,253 / 28,161 / 26,990 ms**, median **28,161 ms**.
+- The earlier 30.2 s check and the audit's 10.5 s baseline were not the same configuration; the current check uses the full recorded series and tree models. Run variance was about 4%, so machine load is secondary.
+- Proposal only (not implemented): ship a precomputed mapped payload keyed by sample SHA plus provenance/settings hash, verify SHA and metadata at load, and fall back to current mapping on mismatch. This would remove roughly 4.9 s of cold mapping cost.
+
+### Verified
+- Baseline: **254 passed in 47.37s** (one earlier prediction smoke failure passed in isolation and did not recur).
+- After changes: targeted 3 + 3 + 11 tests passed; full suite **257 passed in 45.98s**. `compileall` and `git diff --check` clean (CRLF conversion warnings only). No Groq key was read, printed, logged, or committed.
+
+### Commits
+- `c0175b8` (UI), `1156952` (tests), plus this docs commit; all on `dev`, never `main`.
+
 ## 2026-12-18 - P1 label honesty, caching, and AI gate hardening
 
 ### Added

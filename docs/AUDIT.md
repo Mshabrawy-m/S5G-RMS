@@ -40,14 +40,14 @@ All pages call `require_real_data_ready()`; the bundled CC BY sample auto-loads 
 | `04_Traffic_Analytics` | Recorded sample, mapping, calibration, replay, allowlisted open datasets | "real traffic analytics" (:97) in sim context; open-dataset captions are honest; "Load Demo" not shown in Real; some developer-ish text (:297, :365) | badge + license checkbox + both DOIs via About | P1 reword; P2 shorten internal notes |
 | `05_Prediction` | Full recorded series (~1,344 steps/cell), 80/20 holdout, benchmark table | Fixed misleading "real simulator history only" (:389); benchmark path/command removed | badge + provenance caption + SHA | P0 done |
 | `06_Resource_Optimization` | MILP from simulator/replayed state | "uses real simulator state" (:68) ambiguous; raw exceptions fixed | badge | P1 reword |
-| `07_Agentic_AI_Center` | Deterministic tools + optional AI | `Load Demo Scenario` (:141) can appear when sim missing in Real; AI gate now off by default | badge | P1: hide demo control in Real; P0 gate applied |
+| `07_Agentic_AI_Center` | Deterministic tools + optional AI | `Load Demo Scenario` (:141) could appear when sim missing in Real; AI gate now off by default | badge | P1 hide demo control applied; P0 gate applied |
 | `08_Simulation_Lab` | Replay of recorded demand | "KPI Trends (Real Simulation Output)" (:132), "measured per-seed simulator KPIs" (:255) — "measured" is simulator sampling, not network measurement | badge + replay caption | P1 reword |
 | `09_Reports` | Exports stored results only | "real simulation results" (:38,:87), "real results only" — ambiguous phrase | badge + report provenance | P1 reword |
 | `10_About_Help` | Attribution, glossary, help | Secret names and library name removed; attribution is accurate | both DOIs + CC BY + sample provenance | P0 done |
-| Real Data wizard (`src/ui/real_data_wizard.py`) | Upload → map → clean → calibrate → activate | Raw exception displays fixed; calibration caveat present | provenance in UI | none P0 |
+| Real Data wizard (`src/ui/real_data_wizard.py`) | Upload → map → clean → calibrate → activate | Raw exception displays and raw provenance dict fixed; calibration caveat present | human dataset card + expanders + provenance in exports | none P0 |
 | Open datasets (`04`, `remote_sources.py`) | Allowlisted Zenodo sample, license confirmation | No free-text URL; SHA recorded; raw errors fixed | license name + DOI | P2: add explicit zip-ratio guard |
 
-No chart is titled as a live/real network feed; every Real-mode banner states demand is recorded and KPIs are modeled. P0 label items were limited to the prediction page and the internal strings in A.
+No chart is titled as a live/real network feed; every Real-mode banner states demand is recorded and KPIs are modeled. P0 label items were limited to the prediction page and the internal strings in A. P1 follow-up: simulator-only demo/seed/preset controls are now hidden in the Real workspace across pages 01-08 (AppTest regression on page 03).
 
 ## C. Function review
 
@@ -109,7 +109,7 @@ Tests added: `tests/test_user_facing_safety.py` (4), `tests/test_ai_access_gate.
 | Priority | Item | Effort |
 |---|---|---|
 | P0 | Done: internal strings, raw exceptions, misleading prediction label, AI access gate | done |
-| P1 | Done: label sweep (pages 01/03/04/06/07/08/09 + wizard), friendly first-load/sample progress, SHA-keyed sample cache, comparison cache keyed by workspace/data SHA/params, AI gate backoff. Still open: hide demo control in Real AI Center (outside this session's scope). | done / 1 item open |
+| P1 | Done: label sweep (pages 01/03/04/06/07/08/09 + wizard), friendly first-load/sample progress, SHA-keyed sample cache, comparison cache keyed by workspace/data SHA/params, AI gate backoff. Real demo-control hiding also completed in §H for pages 01-08. | done |
 | P1 | Add top-level error boundary; move pytest out of runtime requirements | 0.25 day |
 | P2 | Remove dead `not_implemented` and other unused functions; split >80-line render functions; add zip-ratio guard and CSV injection escaping; review `st.fragment(run_every)` cost | 1-2 days |
 | P2 | Add direct tests for the 179 untested-by-name functions; eliminate duplicated validation rendering | 1 day |
@@ -124,4 +124,41 @@ Original audit measurements above are unchanged. New measurements below are loca
 | Bundled payload load (end-to-end) | 4,184 ms cold (audit's original 5-run median: 4,087 ms) | 5 ms warm repeat | `st.cache_data` keyed by verified sample SHA + seed + step cap. |
 | All-cells comparison (8 cells) | 10,547 ms in the audit's original configuration; 30,186 ms cold with the current 4-model/full-recorded-series check | 10 ms warm repeat, identical rows | `st.cache_data` keyed by `(workspace, data SHA, params)`. Selected-cell comparison remains the default; full run requires an explicit button. |
 
-Changes: 49 ambiguous Real-facing strings replaced with recorded-demand/modeled-output wording (`f75fa6e`); explicit progress for sample auto-load/wizard and a friendly first-load message plus caching (`4205069`); AI gate now combines constant-time compare with per-session failure/backoff state and never logs/echoes the code (`67f2750`). Tests: targeted 48 passed in 20.69 s; full suite **254 passed in 48.49 s** (baseline before P1: 248 passed in 130.12 s). No Groq key was read, printed, logged, or committed. Still manual/unverified: Real AI Center demo-control hiding and live Cloud/browser visual review.
+Changes: 49 ambiguous Real-facing strings replaced with recorded-demand/modeled-output wording (`f75fa6e`); explicit progress for sample auto-load/wizard and a friendly first-load message plus caching (`4205069`); AI gate now combines constant-time compare with per-session failure/backoff state and never logs/echoes the code (`67f2750`). Tests: targeted 48 passed in 20.69 s; full suite **254 passed in 48.49 s** (baseline before P1: 248 passed in 130.12 s). No Groq key was read, printed, logged, or committed. Live Cloud/browser visual review remains manual.
+
+## H. UI readability and 8-cell re-measurement (2026-12-18 follow-up)
+
+### Data source card: exact before/after
+Before, the Real "Data source" panel rendered a raw dict:
+
+`st.write({"sample": prov.get("sample_file"), "rows": prov.get("sample_rows"), "cells": prov.get("sample_cells"), "time_range_utc": prov.get("sample_time_range_utc"), "data_descriptor_doi": src.get("data_descriptor_doi"), "zenodo_record_doi": src.get("zenodo_record_doi"), "license": src.get("license"), "citation": src.get("citation")})`
+
+After, it renders:
+- Title: `Slovak commercial mobile network counters (Zenodo 17815388)`
+- Exact line: `Recorded demand from a commercial mobile network in Slovakia, 15-min counters`
+- Metrics: `Rows` = `10,749`, `Sectors` = `8`, `Period (UTC)` = `2023-10-06 21:45 UTC → 2023-10-20 21:30 UTC`
+- Badge: `:blue-badge[CC BY 4.0]`; clickable `doi:10.1038/s41597-026-07723-0` and `doi:10.5281/zenodo.17815388`
+- Expanders: `How to cite`, `Technical details`
+
+The full technical provenance (SHA-256, sample file, demand mapping, missing/unavailable/duplicate policies, timezone) is in `Technical details` and remains in the exported report unchanged.
+
+### Raw UI dump sweep
+All `pages/` and `src/ui/` `st.json` and dict/list `st.write`/`st.code` dumps were replaced with labeled tables, metrics, captions and curated preview rows. `tests/test_no_raw_ui_dumps.py` parses the AST of those directories and fails on `st.json` or dict/list first arguments to `st.write`/`st.code`/`st.text`; `ALLOWED_RAW_DUMPS` is deliberately empty. Validation-error bullets remain because they are actionable domain messages. Export/download buttons and import surfaces are inside expanders; full machine-readable data is available via download, not inline dumps.
+
+### Real workspace controls
+`real_workspace_active()` gates pages 01-08: Load Demo Scenario, seed, scenario presets, traffic-event presets and seed/simulation-only captions are hidden or replaced with recorded-demand/modeled-output wording in Real. The Simulated workspace keeps its original controls. `tests/test_real_ui_clean.py` verifies the Data source strings and the page 03 demo-control hiding; `tests/test_no_raw_ui_dumps.py`, `tests/test_real_ui_clean.py`, and `tests/test_real_data_wizard_ui.py` pass (3 + 3 tests; wizard suite 3 tests).
+
+### Performance: measured, not refactored
+Local venv, same process, `_FORECAST_CACHE` cleared before each run. Configuration: 8 cells; 1,343 steps/cell; models `last_value`, `moving_average`, `random_forest`, `hist_gradient_boosting`; `window=3`; `test_fraction=0.2`; `n_test=269`.
+
+| Run | Cold ms |
+|---|---:|
+| 1 | 28,253 |
+| 2 | 28,161 |
+| 3 | 26,990 |
+| Median | **28,161** |
+
+The earlier 30.2 s check and this audit's original 10.5 s row are not identical configurations; the current check uses the full recorded series with tree models. Spread across the three runs is about 4%, so machine load is secondary to configuration. Proposal only: ship a precomputed mapped payload keyed by sample SHA plus provenance/settings hash, verify SHA and metadata at load, and fall back to current mapping on mismatch; this would remove roughly 4.9 s of cold mapping cost.
+
+### Verification
+Baseline was **254 passed in 47.37s** after the earlier flaky prediction smoke passed in isolation and did not recur. After UI/test changes: **257 passed in 45.98s**; `compileall` and `git diff --check` clean (CRLF warnings only). Code commits: `c0175b8` (UI), `1156952` (tests), plus docs. No Groq key was read, printed, logged, or committed.

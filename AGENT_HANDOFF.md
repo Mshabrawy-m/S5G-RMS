@@ -7,7 +7,7 @@
 - **Blueprint:** `PROJECT_BLUEPRINT.md` (present)
 
 ## 2. Current Phase
-- **Latest (2026-12-18, this session): P1 label honesty, caching, and AI gate hardening are complete on `dev`.** 49 ambiguous labels now say recorded demand vs modeled latency/SLA/capacity; comparisons default to the selected cell with the all-cells (8-cell) run behind a button; comparison and bundled-sample payloads are cached with explicit keys; first load/sample load show progress; the AI gate adds per-session backoff on top of `hmac.compare_digest`. Commits: `f75fa6e` (labels), `4205069` (caching/progress), `67f2750` (AI gate), plus this docs update. Full suite: **254 passed in 48.49s** (baseline before P1: 248 passed in 130.12s). Push to `dev` after the docs commit; user merges via PR, never commit/push to `main`.
+- **Latest (2026-12-18 follow-up): readable UI sweep and Real-workspace simulator-control cleanup are complete on `dev`.** The raw Data source dict dump became a human card with exact title/line/metrics/DOIs/expanders; all `pages/` and `src/ui/` raw dict/list UI dumps were replaced; simulator-only demo/seed/preset controls are hidden in Real across pages 01-08. Performance was measured only: 8-cell comparison median **28,161 ms** (28,253 / 28,161 / 26,990 ms), with mapped-payload precompute proposed but not implemented. Code commits: `c0175b8` (UI), `1156952` (tests); docs in `TODO.md`, `CHANGELOG.md`, `docs/AUDIT.md`, and this handoff. Full suite: **257 passed in 45.98s** (baseline: 254 passed in 47.37s). Commit/push target: `dev` only, never `main`.
 - **Previous (2026-12-17): Source audit of the live app is complete in `docs/AUDIT.md`** (A leaks, B Real workspace review, C 207-function timing table, D load/resources with Cloud 2-4x estimates, E risks, F prioritized backlog). Only P0 items were changed, in three surgical commits on `dev`: `a4a3f64` (remove user-facing internals + `safe_messages.py`), `501e78f` (friendly errors; server-side logging with secret redaction), `0c288b4` (AI gated by `APP_ACCESS_CODE`, default-safe), `8cd8816` (align existing benchmark test with safe labels). Added 8 regression tests. Full suite after fixes: **248 passed in 118.16s (0:01:58)** on `dev` (baseline before changes: 240 passed in 138.16s). Pushed after docs commit; user merges via PR, never commit/push to `main`.
 - **Earlier (2026-12-14): MAPE is guarded with `n/a (near-zero actuals)` cells and WAPE is the scale-safe percentage metric; seasonal naive (lag 96 = previous day) is in every comparison; `docs/results.json` was regenerated from the SHA-verified bundled sample with all 7 models, mean/spread across 8 cells and identical `n_test=269`.** Details and the benchmark table are in §3a. Commits `1876cca`, `887eadc`, `9367c21` + final docs commit (pushed). Full suite: **240 passed in 125.24s**.
 - **Previous (2026-12-14): Real Data Prediction now forecasts the full recorded series, with honest offline DL reporting.** Previously Real-mode Prediction used replay progress (~10 steps) and reported `Insufficient data`, `random_forest: insufficient_train_rows`, `n_test=2`. It now builds series from the verified recorded payload (~1,344 steps/cell), uses a configurable chronological 80/20 holdout with identical split/n_test for all models, and shows source/n_test/train-test periods. Low-n tables warn prominently; fallback rows are labeled; MAPE is valid-only. Without torch, the exact offline banner plus a read-only `docs/results.json` benchmark section appear (generator: `scripts/benchmark_real_forecast.py`). Simulated mode is unchanged. Commits `95c40a4`, `baedfc4`, `fa95ded`, `dd10882` (pushed). Manual browser/Cloud review remains.
@@ -15,6 +15,37 @@
 - **Bundled real sample + out-of-the-box Real Data auto-activation completed and verified (2026-12-13)** on top of Slice 11 P1/P2. The Real Data workspace no longer shows the manual-download empty state by default: it auto-loads a committed, SHA-verified CC BY 4.0 recorded sample through the existing mapping/replay path (no synthetic generator). Source switching (Bundled/Open/Upload), visible default-calibration banner, and export/provenance attribution are in place. Browser/Streamlit Cloud visual review and live Groq/network behavior remain **unverified/manual**.
 - **Published to GitHub (2026-12-12):** remote `https://github.com/Mshabrawy-m/S5G-RMS.git` (branch `main`). Initial publish commits `dfc6674`, merge `d256cc6`, docs `685dbaf`; later `9c0f5c8`, `9630be2`, `b35842a`.
 - **Post-publish hardening (prior session, partial):** Task 1 done (Python 3.12 consistency). Task 3 done (CI workflow + README badge). Task 2 PARTIAL (src/ui wizard scoped; pages widget-key mechanical pass NOT completed). Tasks 4-6 not completed. Task 7 LICENSE blocked (user did not choose MIT/none).
+
+## 3e. Follow-up - readable UI, Real-control cleanup, 8-cell re-measurement (verified 2026-12-18)
+
+### Data source panel: exact strings
+Before (raw dump): `st.write({"sample": prov.get("sample_file"), "rows": prov.get("sample_rows"), "cells": prov.get("sample_cells"), "time_range_utc": prov.get("sample_time_range_utc"), "data_descriptor_doi": src.get("data_descriptor_doi"), "zenodo_record_doi": src.get("zenodo_record_doi"), "license": src.get("license"), "citation": src.get("citation")})`.
+
+After:
+- Title: `Slovak commercial mobile network counters (Zenodo 17815388)`
+- Exact line: `Recorded demand from a commercial mobile network in Slovakia, 15-min counters`
+- Metrics: `Rows` = `10,749`; `Sectors` = `8`; `Period (UTC)` = `2023-10-06 21:45 UTC → 2023-10-20 21:30 UTC`
+- Badge: `:blue-badge[CC BY 4.0]`; clickable DOIs `doi:10.1038/s41597-026-07723-0` and `doi:10.5281/zenodo.17815388`
+- Expanders: `How to cite`, `Technical details`
+
+Technical provenance is in `Technical details` and remains in exported reports. Validation bullets stay as actionable domain messages.
+
+### Changes / added
+- `src/ui/layout.py`: `real_workspace_active()` and `friendly_table()`.
+- Swept all `pages/` and `src/ui/` raw dumps into curated tables/metrics/captions; `tests/test_no_raw_ui_dumps.py` AST guard fails on `st.json` and dict/list `st.write`/`st.code`/`st.text` first args with empty `ALLOWED_RAW_DUMPS`.
+- Hid Load Demo Scenario, seed, scenario/traffic-event presets and contradictory simulation wording in Real across pages 01-08; page 03 AppTest regression in `tests/test_real_ui_clean.py`.
+- `tests/test_real_data_wizard_ui.py` now checks the friendly "Quality checks" table instead of raw JSON. Exports/download/import surfaces are inside expanders.
+
+### Performance (measurement only; no refactor)
+Config: 8 cells, 1,343 steps/cell, `last_value` / `moving_average` / `random_forest` / `hist_gradient_boosting`, `window=3`, `test_fraction=0.2`, `n_test=269`, cache cleared before each run, same process. Cold runs: **28,253 / 28,161 / 26,990 ms**, median **28,161 ms**. The earlier 30.2 s check and the audit's 10.5 s baseline were not the same configuration; ~4% variance makes machine load secondary. Proposal only: precomputed mapped payload keyed by sample SHA plus provenance/settings hash, verify at load, fallback to current mapping on mismatch; would remove ~4.9 s cold mapping cost.
+
+### Verified
+- Baseline **254 passed in 47.37s**; final full suite **257 passed in 45.98s**.
+- Targeted: 3 (raw-dump/UI-clean) + 3 (wizard) + 11 (label/safety/AI gate) passed; `compileall` and `git diff --check` clean (CRLF warnings only). No Groq key was read, printed, logged, or committed.
+- Code commits: `c0175b8`, `1156952`; documentation updated in `TODO.md`, `CHANGELOG.md`, `docs/AUDIT.md`, and this handoff.
+
+### Manual (remaining)
+- Live Cloud/browser visual review and live Groq with a user key.
 
 ## 3d. This session - P1 label honesty, caching, AI gate hardening (verified 2026-12-18)
 
@@ -35,8 +66,8 @@
 - Targeted: 48 passed in 20.69 s. Full suite: **254 passed in 48.49 s** (baseline before P1: 248 passed in 130.12 s).
 - Commits: `f75fa6e`, `4205069`, `67f2750` + docs commit, all on `dev`. No Groq key was read, printed, logged, or committed.
 
-### Manual (remaining)
-- Hide the Real-mode demo control in AI Center (AUDIT B; not changed in this requested scope), live Cloud/browser visual review, and live Groq with a user key.
+### Manual (remaining at the end of that P1 session)
+- Live Cloud/browser visual review and live Groq with a user key. Real-mode demo-control hiding was completed in the §3e follow-up.
 
 ## 3a. Latest session (2026-12-14) - MAPE/WAPE honesty, seasonal-naive baseline, regenerated benchmark
 
