@@ -11,7 +11,14 @@ from src.data.demo_data import get_demo_metadata
 from src.ml.congestion_detector import alerts_to_dataframe, detect_congestion_alerts
 from src.services.simulation_service import ensure_simulator, get_history_df, get_kpis, reset_simulator, run_steps, step_once
 from src.simulation.adapter import targets_from_sim_config
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import (
+    friendly_table,
+    real_workspace_active,
+    require_real_data_ready,
+    data_source_badge,
+    page_header,
+    setup_page,
+)
 from src.ui.theme import kpi_card, status_badge
 
 
@@ -39,13 +46,23 @@ def render() -> None:
     setup_page("Home")
     if not require_real_data_ready():
         st.stop()
+    is_real = real_workspace_active()
     page_header(
         "Network Overview",
-        "Live view of the simulated 5G environment (simulation-only, no real network data).",
+        "Recorded demand view; latency, SLA and capacity KPIs are modeled."
+        if is_real
+        else "Live view of the simulated 5G environment (simulation-only, no real network data).",
     )
 
     data_source_badge()
     if not has_scenario():
+        if is_real:
+            st.info(
+                "Real workspace uses recorded demand replay. Demo scenario and seed controls "
+                "are unavailable here.",
+                icon=":material/info:",
+            )
+            return
         st.markdown(
             '<div class="s5g-card">'
             '<div class="s5g-card-title">No scenario loaded</div>'
@@ -216,15 +233,24 @@ def render() -> None:
     with st.expander("Scenario details"):
         net = get_state("network")
         if net:
-            st.json({
-                "network_id": net.network_id,
-                "name": net.name,
-                "seed": sim.cfg.seed,
-                "steps": sim.cfg.steps,
-                "cells": len(net.cells),
-                "slices_total": sum(len(c.slices) for c in net.cells),
-                "note": "Simulation-only. No real network connection.",
-            })
+            details = [
+                ("Network", net.name),
+                ("Network ID", net.network_id),
+                ("Sectors", len(net.cells)),
+                ("Slices", sum(len(c.slices) for c in net.cells)),
+            ]
+            if not is_real:
+                details.extend([
+                    ("Seed", sim.cfg.seed),
+                    ("Steps", sim.cfg.steps),
+                ])
+            details.append((
+                "Label",
+                "Recorded demand + modeled network response"
+                if is_real
+                else "Simulation-only. No real network connection.",
+            ))
+            friendly_table(details, left="Field", right="Value")
 
 
 render()

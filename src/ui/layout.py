@@ -27,6 +27,29 @@ def page_header(title: str, subtitle: str = "") -> None:
         st.caption(subtitle)
 
 
+def real_workspace_active() -> bool:
+    """True when the active workspace is the Real recorded-demand workspace."""
+    try:
+        from src.core.state_manager import get_active_workspace
+        from src.core.workspace import is_real_workspace
+        return bool(is_real_workspace(get_active_workspace()))
+    except Exception:
+        return False
+
+
+def friendly_table(rows: list[tuple[str, object]], *, left: str = "Field", right: str = "Value") -> None:
+    """Show curated key/value facts with friendly headers (never a raw dict dump)."""
+    import pandas as pd
+    if not rows:
+        st.caption("No details available.")
+        return
+    st.dataframe(
+        pd.DataFrame([(str(a), "" if b is None else str(b)) for a, b in rows], columns=[left, right]),
+        width="stretch",
+        hide_index=True,
+    )
+
+
 def not_implemented(module_name: str, planned_scope: str) -> None:
     """Render an honest not-implemented notice (no fake behavior)."""
     st.warning(

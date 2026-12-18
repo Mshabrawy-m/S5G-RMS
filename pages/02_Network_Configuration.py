@@ -18,7 +18,7 @@ from src.core.validators import validate_sim_config_dict
 from src.optimization.baseline_strategies import equal_allocation, rule_based_allocation, static_allocation
 from src.services.simulation_service import get_history_df, get_simulator, load_sim_config
 from src.simulation.models import SimConfig, SimulationError
-from src.ui.layout import require_real_data_ready, page_header, setup_page
+from src.ui.layout import real_workspace_active, require_real_data_ready, page_header, setup_page
 from src.ui.safe_messages import report_internal
 
 SLICE_TYPES = ["eMBB", "URLLC", "mMTC"]
@@ -130,12 +130,12 @@ def _summary_table(draft: dict) -> list[dict]:
         mins = sum(int(s.get("min_prb", 0)) for s in c.get("slices", []))
         maxs = sum(int(s.get("max_prb", 0)) for s in c.get("slices", []))
         rows.append({
-            "cell_id": c.get("cell_id"),
-            "total_prb": c.get("total_prb"),
-            "slices": len(c.get("slices", [])),
-            "sum_min_prb": mins,
-            "sum_max_prb": maxs,
-            "min_feasible": mins <= int(c.get("total_prb", 0) or 0),
+            "Cell": c.get("cell_id"),
+            "Total PRBs": c.get("total_prb"),
+            "Slices": len(c.get("slices", [])),
+            "Sum min PRB": mins,
+            "Sum max PRB": maxs,
+            "Feasible": mins <= int(c.get("total_prb", 0) or 0),
         })
     return rows
 
@@ -145,30 +145,42 @@ def render() -> None:
     setup_page("Network Configuration")
     if not require_real_data_ready():
         st.stop()
-    page_header("Network Configuration", "Build a validated simulation scenario (no real 5G data).")
+    is_real = real_workspace_active()
+    page_header(
+        "Network Configuration",
+        "Recorded demand is active; capacity and PRB profiles remain modeled assumptions."
+        if is_real
+        else "Build a validated simulation scenario (no real 5G data).",
+    )
     st.caption(MODELED_PROFILE_NOTE)
     settings = get_settings()
     draft = _draft()
 
-    # Preset selector
+    # Preset selector (simulation workspace only)
     st.subheader("Preset / Scenario")
-    preset_options = {p.key: f"{p.name} ({p.scenario_id}) — {p.description}" for p in PRESETS.values()}
-    preset_options["scenario_f"] = "Scenario F — Infeasible Configuration (A-F) — Intentional invalid config; validator must refuse creation."
-    cols = st.columns([3, 1, 1])
-    with cols[0]:
-        preset_key = st.selectbox("Select preset", list(preset_options.keys()), format_func=lambda k: preset_options[k])
-    with cols[1]:
-        if st.button("Load preset into form"):
-            if preset_key == "scenario_f":
-                _set_draft(scenario_f_infeasible_draft())
-            else:
-                cfg = get_preset(preset_key).builder(int(draft.get("seed", 42)), int(draft.get("steps", 48)))
-                _set_draft(export_config_dict_from_cfg(cfg))
-            st.rerun()
-    with cols[2]:
-        if st.button("Reset draft"):
-            _set_draft(_default_draft())
-            st.rerun()
+    if is_real:
+        st.info(
+            "Real workspace uses recorded demand replay. Simulation scenario presets are unavailable here.",
+            icon=":material/info:",
+        )
+    else:
+        preset_options = {p.key: f"{p.name} ({p.scenario_id}) — {p.description}" for p in PRESETS.values()}
+        preset_options["scenario_f"] = "Scenario F — Infeasible Configuration (A-F) — Intentional invalid config; validator must refuse creation."
+        cols = st.columns([3, 1, 1])
+        with cols[0]:
+            preset_key = st.selectbox("Select preset", list(preset_options.keys()), format_func=lambda k: preset_options[k])
+        with cols[1]:
+            if st.button("Load preset into form"):
+                if preset_key == "scenario_f":
+                    _set_draft(scenario_f_infeasible_draft())
+                else:
+                    cfg = get_preset(preset_key).builder(int(draft.get("seed", 42)), int(draft.get("steps", 48)))
+                    _set_draft(export_config_dict_from_cfg(cfg))
+                st.rerun()
+        with cols[2]:
+            if st.button("Reset draft"):
+                _set_draft(_default_draft())
+                st.rerun()
 
     # Guided form
     st.subheader("Guided Configuration")
@@ -180,7 +192,11 @@ def render() -> None:
         with c2:
             steps = st.number_input("Simulation steps", min_value=1, max_value=int(settings.max_sim_steps), value=int(draft.get("steps", 48)))
         with c3:
-            seed = st.number_input("Random seed (integer)", min_value=0, max_value=999999, value=int(draft.get("seed", 42)))
+            if is_real:
+                seed = int(draft.get("seed", 42))
+                st.caption("Seed is not used in Real workspace (recorded demand).")
+            else:
+                seed = st.number_input("Random seed (integer)", min_value=0, max_value=999999, value=int(draft.get("seed", 42)))
         with c4:
             strategy = st.selectbox("Initial allocation strategy", ["Static", "Equal", "Rule-Based"], index=0)
 
@@ -238,7 +254,12 @@ def render() -> None:
     draft = _draft()
     rows = _summary_table(draft)
     st.dataframe(rows, width="stretch", hide_index=True)
-    st.caption(f"Seed={draft.get('seed')} | Steps={draft.get('steps')} | Cells={len(draft.get('cells', []))} | Noise sigma={draft.get('noise_sigma')}")
+    summary_line = (
+        f"Steps={draft.get('steps')} | Cells={len(draft.get('cells', []))} | Noise sigma={draft.get('noise_sigma')}"
+        if is_real
+        else f"Seed={draft.get('seed')} | Steps={draft.get('steps')} | Cells={len(draft.get('cells', []))} | Noise sigma={draft.get('noise_sigma')}"
+    )
+    st.caption(summary_line)
 
     # Validation
     errors = validate_sim_config_dict(draft, max_cells=int(settings.max_cells), max_steps=int(settings.max_sim_steps))
@@ -249,41 +270,41 @@ def render() -> None:
     else:
         st.success("Configuration passes structural validation.")
 
-    # JSON export/import
-    st.subheader("Export / Import JSON")
-    ex_col, im_col = st.columns(2)
-    with ex_col:
-        # export draft as JSON (validated structure not required for draft export? better export only if valid)
-        if errors:
-            st.info("Fix validation errors before exporting a runnable config JSON.")
-        else:
-            try:
-                cfg_export = import_config_dict(draft, max_cells=int(settings.max_cells), max_steps=int(settings.max_sim_steps))
-                st.download_button("Download config JSON", data=export_config_json(cfg_export), file_name="s5g_rms_config.json", mime="application/json")
-            except ValidationError as ve:
-                st.error("Cannot export invalid config:")
-                for e in ve.errors:
-                    st.write(f"- {e}")
-    with im_col:
-        up = st.file_uploader("Import config JSON", type=["json"], key="nc_import")
-        if up is not None:
-            raw = up.getvalue()
-            if len(raw) > 200_000:
-                st.error("Config file too large (max 200 KB).")
+    # JSON export/import (machine-readable surfaces stay in an expander)
+    with st.expander("Export / Import JSON"):
+        ex_col, im_col = st.columns(2)
+        with ex_col:
+            # export draft as JSON (validated structure not required for draft export? better export only if valid)
+            if errors:
+                st.info("Fix validation errors before exporting a runnable config JSON.")
             else:
                 try:
-                    text = raw.decode("utf-8")
-                    cfg_imp = import_config_json(text, max_cells=int(settings.max_cells), max_steps=int(settings.max_sim_steps))
-                    set_state("nc_imported_cfg", cfg_imp)
-                    set_state("nc_imported_name", up.name)
-                    st.success(f"Imported valid config from {up.name}. Click 'Create scenario from imported JSON' to load it (will clear history).")
+                    cfg_export = import_config_dict(draft, max_cells=int(settings.max_cells), max_steps=int(settings.max_sim_steps))
+                    st.download_button("Download config JSON", data=export_config_json(cfg_export), file_name="s5g_rms_config.json", mime="application/json")
                 except ValidationError as ve:
-                    st.error("Import rejected (actionable errors):")
+                    st.error("Cannot export invalid config:")
                     for e in ve.errors:
                         st.write(f"- {e}")
-                except Exception as e:
-                    report_internal("config import", e)
-                    st.error("Import failed. Check the file format and try again.")
+        with im_col:
+            up = st.file_uploader("Import config JSON", type=["json"], key="nc_import")
+            if up is not None:
+                raw = up.getvalue()
+                if len(raw) > 200_000:
+                    st.error("Config file too large (max 200 KB).")
+                else:
+                    try:
+                        text = raw.decode("utf-8")
+                        cfg_imp = import_config_json(text, max_cells=int(settings.max_cells), max_steps=int(settings.max_sim_steps))
+                        set_state("nc_imported_cfg", cfg_imp)
+                        set_state("nc_imported_name", up.name)
+                        st.success(f"Imported valid config from {up.name}. Click 'Create scenario from imported JSON' to load it (will clear history).")
+                    except ValidationError as ve:
+                        st.error("Import rejected (actionable errors):")
+                        for e in ve.errors:
+                            st.write(f"- {e}")
+                    except Exception as e:
+                        report_internal("config import", e)
+                        st.error("Import failed. Check the file format and try again.")
 
     # Create scenario actions
     st.subheader("Create Scenario")

@@ -5,6 +5,7 @@ Recorded demand input only. KPIs/latency/capacity remain modeled. Not a real net
 from __future__ import annotations
 
 import io
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -12,6 +13,7 @@ import streamlit as st
 
 from src.core.state_manager import get_state, set_state
 from src.core.workspace import workspace_widget_key
+from src.ui.layout import friendly_table
 from src.ui.safe_messages import report_internal
 from src.data.data_mapping import (
     ColumnMapping,
@@ -39,6 +41,77 @@ def _honest_caption() -> None:
         "Recorded demand input only. KPIs/latency/capacity remain modeled "
         "(not a real network, no real operator control)."
     )
+
+
+BUNDLED_SAMPLE_TITLE = "Slovak commercial mobile network counters (Zenodo 17815388)"
+BUNDLED_SAMPLE_TAGLINE = (
+    "Recorded demand from a commercial mobile network in Slovakia, 15-min counters"
+)
+
+
+def _utc_label(value: Any) -> str:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M UTC")
+    except Exception:
+        return str(value or "n/a")
+
+
+def _render_bundled_sample_card(prov: dict[str, Any]) -> None:
+    """Human-readable bundled dataset card; technical fields stay in expanders."""
+    src = prov.get("source") or {}
+    period = prov.get("sample_time_range_utc") or {}
+    st.markdown(
+        '<div class="s5g-card">'
+        f'<div class="s5g-card-title">{BUNDLED_SAMPLE_TITLE}</div>'
+        f'<div class="s5g-card-sub">{BUNDLED_SAMPLE_TAGLINE}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    c1, c2, c3, c4 = st.columns([1, 1, 2, 1])
+    with c1:
+        st.metric("Rows", f"{int(prov.get('sample_rows') or 0):,}")
+    with c2:
+        st.metric("Sectors", str(prov.get("sample_cells") or "n/a"))
+    with c3:
+        st.metric(
+            "Period (UTC)",
+            f"{_utc_label(period.get('start'))} → {_utc_label(period.get('end'))}",
+        )
+    with c4:
+        st.markdown(":blue-badge[CC BY 4.0]")
+        if src.get("license_url"):
+            st.markdown(f"[License terms]({src['license_url']})")
+
+    ddoi = str(src.get("data_descriptor_doi") or "")
+    zdoi = str(src.get("zenodo_record_doi") or "")
+    if ddoi:
+        st.markdown(f"Data descriptor: [doi:{ddoi}](https://doi.org/{ddoi})")
+    if zdoi:
+        st.markdown(f"Zenodo record: [doi:{zdoi}](https://doi.org/{zdoi})")
+
+    with st.expander("How to cite"):
+        st.markdown(str(src.get("citation") or "Citation not available."))
+
+    with st.expander("Technical details"):
+        m = prov.get("mapping_defaults") or {}
+        friendly_table(
+            [
+                ("SHA-256", prov.get("sample_sha256") or "n/a"),
+                ("Sample file", prov.get("sample_file") or "n/a"),
+                (
+                    "Demand mapping",
+                    f"{m.get('demand_col') or 'n/a'} "
+                    f"({m.get('demand_unit') or 'n/a'}, {m.get('interval_seconds') or 'n/a'} s)",
+                ),
+                ("Missing policy", m.get("missing_policy") or "n/a"),
+                ("Unavailable policy", m.get("unavailable_policy") or "n/a"),
+                ("Duplicate policy", m.get("duplicate_policy") or "n/a"),
+                ("Timezone", m.get("timezone") or "UTC"),
+            ],
+            left="Detail",
+            right="Value",
+        )
+        st.caption("Recorded demand input only. KPIs and capacity remain modeled.")
 
 
 def _default_index(options: list[str], preferred: list[str]) -> int:
@@ -198,22 +271,27 @@ def render_quality_report() -> Any:
         return res
     q = res.quality
     st.success(f"Mapped successfully ({q.row_count_mapped} rows). Demand only; KPIs remain modeled.")
-    st.json({
-        "row_count_raw": q.row_count_raw,
-        "row_count_mapped": q.row_count_mapped,
-        "missing_values_found": q.missing_values_found,
-        "missing_values_filled": q.missing_values_filled,
-        "outlier_rows_flagged": q.outlier_rows_flagged,
-        "unavailable_rows_flagged": q.unavailable_rows_flagged,
-        "unavailable_rows_excluded": q.unavailable_rows_excluded,
-        "duplicate_rows_aggregated": q.duplicate_rows_aggregated,
-        "duplicate_rows_dropped": q.duplicate_rows_dropped,
-        "duplicate_conflicts": q.duplicate_conflicts,
-        "time_range_start": q.time_range_start,
-        "time_range_end": q.time_range_end,
-        "sha256": (res.provenance or {}).get("sha256"),
-        "cells": q.cells,
-    })
+    with st.expander("Quality checks"):
+        friendly_table(
+            [
+                ("Raw rows", q.row_count_raw),
+                ("Mapped rows", q.row_count_mapped),
+                ("Missing values found", q.missing_values_found),
+                ("Missing values filled", q.missing_values_filled),
+                ("Outlier rows flagged", q.outlier_rows_flagged),
+                ("Unavailable rows flagged", q.unavailable_rows_flagged),
+                ("Unavailable rows excluded", q.unavailable_rows_excluded),
+                ("Duplicate rows aggregated", q.duplicate_rows_aggregated),
+                ("Duplicate rows dropped", q.duplicate_rows_dropped),
+                ("Duplicate conflicts", q.duplicate_conflicts),
+                ("Period start", q.time_range_start),
+                ("Period end", q.time_range_end),
+                ("SHA-256", (res.provenance or {}).get("sha256")),
+                ("Sectors", q.cells),
+            ],
+            left="Check",
+            right="Result",
+        )
     st.dataframe(res.dataframe.head(30), width="stretch", hide_index=True)
     return res
 
@@ -255,7 +333,33 @@ def render_calibration() -> dict[str, Any] | None:
     _set("cal_target", target)
     suggestion = suggest_capacity_calibration(res.dataframe, total_prb=total_prb, eta_mbps_per_prb=eta, n_slices=n_slices, target_utilization=target)
     _set("calibration_suggestion", suggestion)
-    st.json(suggestion)
+    if suggestion.get("ok"):
+        with st.expander("Calibration suggestion details"):
+            friendly_table(
+                [
+                    ("Target peak utilization", f"{float(suggestion.get('target_utilization') or 0):.2f}"),
+                    ("Observed peak demand (Mbps)", f"{float(suggestion.get('observed_peak_demand_mbps') or 0):.2f}"),
+                    ("Current modeled capacity (Mbps)", f"{float(suggestion.get('current_modeled_capacity_mbps') or 0):.2f}"),
+                    ("Current peak utilization estimate", f"{float(suggestion.get('current_peak_utilization_estimate') or 0):.3f}"),
+                    ("Current total PRBs", suggestion.get("current_total_prb")),
+                    ("Current eta (Mbps/PRB)", suggestion.get("current_eta_mbps_per_prb")),
+                    ("Suggested eta (Mbps/PRB)", suggestion.get("suggested_eta_mbps_per_prb")),
+                    ("Suggested total PRBs", suggestion.get("suggested_total_prb")),
+                ],
+                left="Setting",
+                right="Value",
+            )
+            peaks = suggestion.get("peak_demand_by_cell_mbps") or {}
+            if peaks:
+                friendly_table(
+                    [(str(k), f"{float(v):.2f}") for k, v in peaks.items()],
+                    left="Sector",
+                    right="Peak Mbps",
+                )
+            for note in suggestion.get("notes") or []:
+                st.caption(str(note))
+    else:
+        st.warning(str(suggestion.get("error") or "Calibration suggestion unavailable."))
     st.caption("This is an assumption/calibration suggestion only. Demand shape comes from data; magnitude alignment is modeled.")
     return suggestion
 
@@ -338,17 +442,7 @@ def render_data_source_selector() -> None:
         try:
             from src.data.bundled_sample import load_bundled_provenance
             prov = load_bundled_provenance()
-            src = prov.get("source", {})
-            st.write({
-                "sample": prov.get("sample_file"),
-                "rows": prov.get("sample_rows"),
-                "cells": prov.get("sample_cells"),
-                "time_range_utc": prov.get("sample_time_range_utc"),
-                "data_descriptor_doi": src.get("data_descriptor_doi"),
-                "zenodo_record_doi": src.get("zenodo_record_doi"),
-                "license": src.get("license"),
-                "citation": src.get("citation"),
-            })
+            _render_bundled_sample_card(prov)
         except Exception as e:
             report_internal("bundled provenance", e)
             st.warning("Bundled provenance details are unavailable in this deployment.")

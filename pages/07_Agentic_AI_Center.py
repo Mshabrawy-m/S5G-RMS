@@ -22,7 +22,7 @@ from src.core.state_manager import get_state, init_state, set_state
 from src.services.ai_access import access_code_configured, access_required, is_unlocked, retry_after_seconds, try_unlock
 from src.services.groq_service import GroqService, get_groq_config, groq_available
 from src.services.simulation_service import ensure_simulator, get_simulator
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import friendly_table, real_workspace_active, require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.safe_messages import report_internal
 
 
@@ -50,19 +50,22 @@ def _render_tool_calls(run: dict) -> None:
     rows = []
     for c in calls:
         rows.append({
-            "tool": c.get("tool"),
-            "ok": c.get("ok"),
-            "status": c.get("status"),
-            "duration_ms": c.get("duration_ms"),
-            "args": json.dumps(c.get("args", {}), ensure_ascii=False)[:200],
-            "error": (c.get("error") or "")[:200],
+            "Tool": c.get("tool"),
+            "Status": c.get("status") or ("ok" if c.get("ok") else "failed"),
+            "Duration (ms)": c.get("duration_ms"),
+            "Had error": "Yes" if c.get("error") else "No",
         })
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    st.caption("Tool arguments and internal messages are not displayed.")
 
 
 def _render_run(run: dict) -> None:
     st.markdown(f"**Agent:** {run.get('agent')}  |  **Status:** {run.get('status')}  |  **Validation:** {run.get('validation_status')}")
-    st.caption("Based on simulation data. Numbers come from deterministic tools; LLM (if used) only summarizes tool results.")
+    st.caption(
+        "Based on recorded demand data. Numbers come from deterministic tools; LLM (if used) only summarizes tool results."
+        if real_workspace_active()
+        else "Based on simulation data. Numbers come from deterministic tools; LLM (if used) only summarizes tool results."
+    )
     llm = run.get("llm", {})
     if llm.get("used"):
         st.info(f"LLM summary used ({llm.get('model','configured model')}).")
@@ -92,7 +95,11 @@ def _render_run(run: dict) -> None:
             proposal = out["proposal"]
     if proposal:
         st.subheader("Allocation Proposal (requires human approval)")
-        st.json(proposal.get("validation", {}))
+        validation = proposal.get("validation") or {}
+        if isinstance(validation, dict) and validation:
+            friendly_table(list(validation.items()), left="Check", right="Result")
+        else:
+            st.caption("No validation details available.")
         st.caption("Apply is disabled unless validator passed and you explicitly approve.")
         c1, c2 = st.columns(2)
         with c1:
@@ -110,14 +117,26 @@ def _render_run(run: dict) -> None:
                     st.success("Allocation applied after explicit approval and deterministic validation.")
                     set_state("last_applied_run_id", run.get("run_id"))
                 else:
-                    st.error(f"Apply failed: {res.get('error')}")
-                    if res.get("validation"):
-                        st.json(res.get("validation"))
+                    st.error("Apply failed: validation did not accept the proposed allocation.")
+                    if isinstance(res.get("validation"), dict) and res["validation"]:
+                        friendly_table(list(res["validation"].items()), left="Check", right="Result")
 
-    with st.expander("Raw run record (no secrets)"):
-        # remove nothing secret-bearing by design; still defensive
-        safe = json.loads(json.dumps(run, default=str))
-        st.json(safe)
+    with st.expander("Run summary (sanitized)"):
+        friendly_table(
+            [
+                ("Run ID", run.get("run_id")),
+                ("Agent", run.get("agent")),
+                ("Status", run.get("status")),
+                ("Validation status", run.get("validation_status")),
+                ("Tool calls", len(run.get("tools_called") or [])),
+                ("Warnings", len(run.get("warnings") or [])),
+                ("Errors", len(run.get("errors") or [])),
+                ("LLM used", "Yes" if (run.get("llm") or {}).get("used") else "No"),
+            ],
+            left="Field",
+            right="Value",
+        )
+        st.caption("Tool arguments, prompts, and internal messages are not displayed.")
 
 
 def render() -> None:
@@ -125,7 +144,12 @@ def render() -> None:
     setup_page("Agentic AI Control Center")
     if not require_real_data_ready():
         st.stop()
-    page_header("Agentic AI Control Center", "Tool-driven simulation workflows (AI summaries optional, deterministic core).")
+    page_header(
+        "Agentic AI Control Center",
+        "Tool-driven workflows on recorded demand (AI summaries optional, deterministic core)."
+        if real_workspace_active()
+        else "Tool-driven simulation workflows (AI summaries optional, deterministic core).",
+    )
     data_source_badge()
 
     unlocked = is_unlocked()
@@ -157,8 +181,15 @@ def render() -> None:
             st.warning(msg)
         st.caption(f"Session LLM calls used: {_session_calls()} (cap enforced in service).")
 
+    is_real = real_workspace_active()
     sim = get_simulator()
     if sim is None and get_state("network") is None:
+        if is_real:
+            st.info(
+                "Real workspace uses recorded demand replay. Demo scenario controls are unavailable here.",
+                icon=":material/info:",
+            )
+            return
         st.info("No scenario loaded. Load a demo scenario to enable agent runs.")
         if st.button("Load Demo Scenario", type="primary"):
             ensure_simulator(seed=42, steps=48, scenario="Balanced Network (Demo)")
@@ -178,12 +209,15 @@ def render() -> None:
     )
     df = get_state("sim_history_df")
     if df is None or getattr(df, "empty", True):
-        st.warning("No simulation history yet. Run some steps for meaningful monitoring/prediction.")
-        if st.button("Run 10 simulation steps"):
-            sim.run(10)
-            set_state("sim_history_df", sim.history_df())
-            set_state("simulation_step", sim.current_step)
-            st.rerun()
+        if is_real:
+            st.info("Recorded demand replay is active; no generated history is needed.", icon=":material/info:")
+        else:
+            st.warning("No simulation history yet. Run some steps for meaningful monitoring/prediction.")
+            if st.button("Run 10 simulation steps"):
+                sim.run(10)
+                set_state("sim_history_df", sim.history_df())
+                set_state("simulation_step", sim.current_step)
+                st.rerun()
 
     st.subheader("Run an agent workflow")
     c1, c2 = st.columns([2, 1])

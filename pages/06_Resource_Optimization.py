@@ -14,7 +14,7 @@ from src.services.simulation_service import ensure_simulator, get_history_df, re
 from src.simulation.adapter import network_to_sim_config
 from src.simulation.kpi_calculator import compute_kpis
 from src.simulation.simulator import Simulator
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import friendly_table, real_workspace_active, require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.safe_messages import report_internal
 
 
@@ -62,10 +62,22 @@ def render() -> None:
     setup_page("Resource Optimization")
     if not require_real_data_ready():
         st.stop()
-    page_header("Resource Optimizer", "Constraint-aware PRB optimization (simulation-only, deterministic).")
+    is_real = real_workspace_active()
+    page_header(
+        "Resource Optimizer",
+        "Constraint-aware PRB optimization on recorded demand; capacity and KPIs are modeled."
+        if is_real
+        else "Constraint-aware PRB optimization (simulation-only, deterministic).",
+    )
     data_source_badge()
 
     if get_state("network") is None:
+        if is_real:
+            st.info(
+                "Real workspace uses recorded demand replay. Demo scenario controls are unavailable here.",
+                icon=":material/info:",
+            )
+            return
         st.info("No scenario loaded. Load a demo scenario first (uses simulator state).", icon=":material/info:")
         if st.button("Load Demo Scenario", type="primary"):
             reset_simulator(seed=42, steps=48, scenario="Balanced Network (Demo)")
@@ -82,9 +94,11 @@ def render() -> None:
     prev_alloc = _current_allocations(sim)
     demands = _latest_demands(df, cfg)
 
+    context = f"Scenario: **{get_state('scenario_name')}** | Step **{sim.current_step}/{cfg.steps}**"
     st.caption(
-        f"Scenario: **{get_state('scenario_name')}** | Step **{sim.current_step}/{cfg.steps}** | Seed **{cfg.seed}** | "
-        "All values are simulated."
+        f"{context} | Demand is recorded; KPIs and capacity are modeled."
+        if is_real
+        else f"{context} | Seed **{cfg.seed}** | All values are simulated."
     )
 
     # Controls
@@ -197,7 +211,19 @@ def render() -> None:
 
         # Active constraints / objective breakdown
         with st.expander("Active constraints and objective breakdown"):
-            st.write({"active_constraints": result.active_constraints, "objective_breakdown": result.objective_breakdown})
+            st.markdown("**Active constraints**")
+            constraints = result.active_constraints or []
+            if isinstance(constraints, dict):
+                friendly_table(list(constraints.items()), left="Constraint", right="Value")
+            else:
+                for item in constraints:
+                    st.caption(f"- {item}")
+            st.markdown("**Objective breakdown**")
+            breakdown = result.objective_breakdown or {}
+            if isinstance(breakdown, dict):
+                friendly_table(list(breakdown.items()), left="Component", right="Value")
+            else:
+                st.caption(str(breakdown))
 
         # Apply action
         st.subheader("Apply to Simulation")

@@ -32,8 +32,17 @@ from src.services.prediction_comparison import (
     settings_params,
     workspace_data_key,
 )
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import friendly_table, require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.safe_messages import report_internal
+
+
+def _period_text(value: dict | None) -> str:
+    if not value:
+        return "n/a"
+    return (
+        f"steps {value.get('start_step', '?')}-{value.get('end_step', '?')} "
+        f"({value.get('rows', '?')} rows)"
+    )
 
 
 def _series_options(df: pd.DataFrame) -> list[tuple[str, str, str | None]]:
@@ -498,7 +507,27 @@ def render() -> None:
         "fallback": res.is_fallback,
         "fallback_reason": res.fallback_reason,
     }
-    st.json(summary)
+    history_range = summary.get("history_range")
+    friendly_table(
+        [
+            ("Target", summary.get("target")),
+            ("Data source", "Recorded demand" if is_real else "Simulation history"),
+            ("Test fraction", f"{float(summary.get('test_fraction') or 0):.0%}"),
+            ("History points", summary.get("history_steps")),
+            (
+                "History range",
+                f"steps {history_range[0]}-{history_range[1]}" if history_range else "n/a",
+            ),
+            ("Training period", _period_text(res.train_period)),
+            ("Evaluation period", _period_text(res.eval_period)),
+            ("Horizon", summary.get("horizon")),
+            ("Model", summary.get("model")),
+            ("Fallback used", "Yes" if summary.get("fallback") else "No"),
+            ("Fallback reason", summary.get("fallback_reason") or "none"),
+        ],
+        left="Field",
+        right="Value",
+    )
 
     # Forecast table
     st.subheader("Forecast Values")

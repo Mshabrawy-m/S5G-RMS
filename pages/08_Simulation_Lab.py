@@ -22,54 +22,66 @@ from src.services.simulation_service import (
     step_once,
 )
 from src.simulation.models import TrafficEvent
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import real_workspace_active, require_real_data_ready, data_source_badge, page_header, setup_page
 
 
 def _render_existing_controls() -> None:
-    # --- Scenario / config controls (existing Slice 1, preserved) ---
-    with st.expander("Scenario & Simulation Settings", expanded=get_state("simulator") is None):
-        scenario = st.selectbox("Scenario", list(PRESET_BUILDERS.keys()), index=0)
-        seed = st.number_input("Random seed", min_value=0, max_value=999999, value=int(get_state("sim_seed", 42)), step=1)
-        steps_total = st.number_input("Total steps", min_value=5, max_value=200, value=int(get_state("sim_steps_total", 48)), step=1)
+    is_real = real_workspace_active()
+    # --- Scenario / config controls (simulation workspace only) ---
+    if is_real:
+        st.caption(
+            "Recorded demand replay is active. Scenario presets, seed, and traffic event "
+            "controls are unavailable in Real workspace."
+        )
+    else:
+        with st.expander("Scenario & Simulation Settings", expanded=get_state("simulator") is None):
+            scenario = st.selectbox("Scenario", list(PRESET_BUILDERS.keys()), index=0)
+            seed = st.number_input("Random seed", min_value=0, max_value=999999, value=int(get_state("sim_seed", 42)), step=1)
+            steps_total = st.number_input("Total steps", min_value=5, max_value=200, value=int(get_state("sim_steps_total", 48)), step=1)
 
-        st.markdown("**Traffic spike / event control (optional, applied on initialize/reset)**")
-        preset = st.selectbox("Event preset", ["None", "Traffic spike", "Hotspot overload", "Slice overload (eMBB)"], index=0)
-        ev_on = preset != "None"
-        event = None
-        if ev_on:
-            ec1, ec2, ec3, ec4 = st.columns(4)
-            default_cell = "" if preset != "Hotspot overload" else "C01"
-            default_slice = "(all)" if preset != "Slice overload (eMBB)" else "eMBB"
-            default_mult = 2.0 if preset == "Traffic spike" else 2.5
-            with ec1:
-                ev_cell = st.text_input("Cell ID (blank = all)", value=default_cell)
-            with ec2:
-                ev_slice = st.selectbox("Slice type", ["(all)", "eMBB", "URLLC", "mMTC"], index=["(all)", "eMBB", "URLLC", "mMTC"].index(default_slice))
-            with ec3:
-                ev_start = st.number_input("Start step", min_value=0, max_value=500, value=10, step=1)
-                ev_duration = st.number_input("Duration (steps)", min_value=1, max_value=500, value=10, step=1)
-            with ec4:
-                ev_mult = st.number_input("Demand multiplier", min_value=0.1, max_value=10.0, value=float(default_mult), step=0.1)
-            event = TrafficEvent(
-                start=int(ev_start), duration=int(ev_duration), multiplier=float(ev_mult),
-                cell_id=ev_cell.strip() or None,
-                slice_type=None if ev_slice == "(all)" else ev_slice,
-            )
-            st.caption("Event applies to generated demand during [start, start+duration). No past history is mutated.")
+            st.markdown("**Traffic spike / event control (optional, applied on initialize/reset)**")
+            preset = st.selectbox("Event preset", ["None", "Traffic spike", "Hotspot overload", "Slice overload (eMBB)"], index=0)
+            ev_on = preset != "None"
+            event = None
+            if ev_on:
+                ec1, ec2, ec3, ec4 = st.columns(4)
+                default_cell = "" if preset != "Hotspot overload" else "C01"
+                default_slice = "(all)" if preset != "Slice overload (eMBB)" else "eMBB"
+                default_mult = 2.0 if preset == "Traffic spike" else 2.5
+                with ec1:
+                    ev_cell = st.text_input("Cell ID (blank = all)", value=default_cell)
+                with ec2:
+                    ev_slice = st.selectbox("Slice type", ["(all)", "eMBB", "URLLC", "mMTC"], index=["(all)", "eMBB", "URLLC", "mMTC"].index(default_slice))
+                with ec3:
+                    ev_start = st.number_input("Start step", min_value=0, max_value=500, value=10, step=1)
+                    ev_duration = st.number_input("Duration (steps)", min_value=1, max_value=500, value=10, step=1)
+                with ec4:
+                    ev_mult = st.number_input("Demand multiplier", min_value=0.1, max_value=10.0, value=float(default_mult), step=0.1)
+                event = TrafficEvent(
+                    start=int(ev_start), duration=int(ev_duration), multiplier=float(ev_mult),
+                    cell_id=ev_cell.strip() or None,
+                    slice_type=None if ev_slice == "(all)" else ev_slice,
+                )
+                st.caption("Event applies to generated demand during [start, start+duration). No past history is mutated.")
 
-        col_a, col_b = st.columns(2)
-        with col_a:
-            if st.button("Initialize / Apply Scenario", type="primary", width="stretch"):
-                reset_simulator(seed=int(seed), steps=int(steps_total), scenario=scenario,
-                                events=[event] if event else None)
-                st.success("Simulator initialized with selected scenario.")
-                st.rerun()
-        with col_b:
-            st.caption("Applying a scenario resets the current simulation state.")
+            col_a, col_b = st.columns(2)
+            with col_a:
+                if st.button("Initialize / Apply Scenario", type="primary", width="stretch"):
+                    reset_simulator(seed=int(seed), steps=int(steps_total), scenario=scenario,
+                                    events=[event] if event else None)
+                    st.success("Simulator initialized with selected scenario.")
+                    st.rerun()
+            with col_b:
+                st.caption("Applying a scenario resets the current simulation state.")
 
     sim = get_state("simulator")
     if sim is None:
-        st.info("Initialize a scenario to start the simulation lab.", icon=":material/info:")
+        st.info(
+            "No recorded replay is active in Real workspace. Load recorded data in Traffic Analytics."
+            if is_real
+            else "Initialize a scenario to start the simulation lab.",
+            icon=":material/info:",
+        )
         return
 
     # --- Run controls (existing, preserved) ---
@@ -109,9 +121,14 @@ def _render_existing_controls() -> None:
         if not confirm_reset:
             st.caption("Check 'Confirm reset' to enable reset (prevents accidental loss of current run).")
 
-    st.markdown(
+    status = (
         f"**Status:** {'Finished' if sim.is_finished else ('Paused' if not get_state('simulation_running', False) else 'Running')} | "
-        f"**Step:** {sim.current_step}/{sim.cfg.steps} | **Seed:** {sim.cfg.seed} | **Scenario:** {get_state('scenario_name')}"
+        f"**Step:** {sim.current_step}/{sim.cfg.steps}"
+    )
+    st.markdown(
+        f"{status} | **Scenario:** {get_state('scenario_name')}"
+        if is_real
+        else f"{status} | **Seed:** {sim.cfg.seed} | **Scenario:** {get_state('scenario_name')}"
     )
 
     df = get_history_df()
@@ -360,13 +377,23 @@ def render() -> None:
     setup_page("Simulation Lab")
     if not require_real_data_ready():
         st.stop()
-    page_header("Simulation Lab", "Run controlled simulation experiments (deterministic, simulation-only).")
+    is_real = real_workspace_active()
+    page_header(
+        "Simulation Lab",
+        "Step through recorded demand replay; network response and KPIs are modeled."
+        if is_real
+        else "Run controlled simulation experiments (deterministic, simulation-only).",
+    )
     data_source_badge()
     _render_existing_controls()
     _render_live_replay_controls()
     _render_strategy_comparison()
     _render_multi_seed()
-    st.caption("All charts/tables are derived from deterministic simulator outputs. No real network data.")
+    st.caption(
+        "All charts/tables use recorded demand with modeled network response. Not a live network feed."
+        if is_real
+        else "All charts/tables are derived from deterministic simulator outputs. No real network data."
+    )
 
 
 render()

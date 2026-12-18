@@ -9,7 +9,7 @@ from src.core.state_manager import get_state, init_state
 from src.ml.congestion_detector import alerts_to_dataframe, detect_congestion_alerts
 from src.services.simulation_service import ensure_simulator, get_history_df, get_kpis_by, reset_simulator
 from src.simulation.adapter import targets_from_sim_config
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import real_workspace_active, require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.theme import status_badge
 
 
@@ -18,10 +18,22 @@ def render() -> None:
     setup_page("Network Slicing")
     if not require_real_data_ready():
         st.stop()
-    page_header("Network Slices", "Per-slice simulated demand, allocation, throughput, latency, and SLA status.")
+    is_real = real_workspace_active()
+    page_header(
+        "Network Slices",
+        "Per-slice recorded demand with modeled allocation, throughput, latency, and SLA status."
+        if is_real
+        else "Per-slice simulated demand, allocation, throughput, latency, and SLA status.",
+    )
     data_source_badge()
 
     if get_state("network") is None:
+        if is_real:
+            st.info(
+                "Real workspace uses recorded demand replay. Demo scenario controls are unavailable here.",
+                icon=":material/info:",
+            )
+            return
         st.info("No scenario loaded. Load the demo scenario to view slice metrics.", icon=":material/info:")
         if st.button("Load Demo Scenario", type="primary"):
             reset_simulator(seed=42, steps=48, scenario="Balanced Network (Demo)")
@@ -42,7 +54,8 @@ def render() -> None:
             run_steps(10)
             st.rerun()
     with c2:
-        st.caption(f"Scenario: {get_state('scenario_name')} | Step {sim.current_step}/{sim.cfg.steps} | Seed {sim.cfg.seed}")
+        status = f"Scenario: {get_state('scenario_name')} | Step {sim.current_step}/{sim.cfg.steps}"
+        st.caption(status if is_real else f"{status} | Seed {sim.cfg.seed}")
 
     if df.empty:
         st.warning("No simulation steps run yet. Run steps to see modeled per-slice metrics.", icon=":material/warning:")

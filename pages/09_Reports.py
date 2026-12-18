@@ -21,7 +21,7 @@ from src.services.report_service import (
     report_to_markdown,
 )
 from src.services.simulation_service import get_history_df, get_kpis
-from src.ui.layout import require_real_data_ready, data_source_badge, page_header, setup_page
+from src.ui.layout import friendly_table, require_real_data_ready, data_source_badge, page_header, setup_page
 from src.ui.safe_messages import report_internal
 
 
@@ -113,95 +113,134 @@ def render() -> None:
     )
 
     st.markdown("**Reproducibility metadata**")
-    st.json(report.get("reproducibility", {}))
+    repro = report.get("reproducibility") or {}
+    friendly_table(
+        [
+            ("Workspace", repro.get("workspace_label") or "n/a"),
+            ("Scenario", repro.get("scenario_name") or "n/a"),
+            ("Seed", repro.get("seed")),
+            ("Steps", repro.get("steps")),
+            ("Generated (UTC)", repro.get("generated_at") or "n/a"),
+            ("Data provenance", "Included in export" if repro.get("data_provenance") else "Not available"),
+        ],
+        left="Field",
+        right="Value",
+    )
     st.caption("Label: Simulation / simplified modeled profiles. No secrets, raw prompts, or internal paths are exported.")
 
-    # Preview
+    # Preview (curated; full sanitized JSON is available via the download button)
     with st.expander("Report preview (sanitized)", expanded=False):
-        st.json(report)
+        friendly_table(
+            [
+                ("Report type", report.get("report_type") or "n/a"),
+                ("Workspace", report.get("workspace_label") or "n/a"),
+                ("Scenario", report.get("scenario_name") or "n/a"),
+                ("Sections", ", ".join(str(s) for s in (report.get("sections") or []))),
+                ("Generated (UTC)", report.get("generated_at") or "n/a"),
+            ],
+            left="Field",
+            right="Value",
+        )
+        st.caption("Download the JSON report below for the complete sanitized record.")
 
-    st.subheader("Exports")
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.download_button(
-            "Download report JSON",
-            data=report_to_json(report),
-            file_name="s5g_rms_report.json",
-            mime="application/json",
-            width="stretch",
-        )
-    with col2:
-        st.download_button(
-            "Download report Markdown",
-            data=report_to_markdown(report),
-            file_name="s5g_rms_report.md",
-            mime="text/markdown",
-            width="stretch",
-        )
-    with col3:
-        # CSV: history preferred; else comparison; else multi-seed aggregates
-        csv_bytes = b""
-        csv_name = "s5g_rms_export.csv"
-        if history_df is not None and not history_df.empty:
-            csv_bytes = history_to_csv_bytes(history_df)
-            csv_name = "s5g_rms_simulation_history.csv"
-        elif isinstance(comparison, dict) and comparison.get("results"):
-            csv_bytes = comparison_to_csv_bytes(comparison)
-            csv_name = "s5g_rms_strategy_comparison.csv"
-        elif isinstance(multi_seed, dict) and multi_seed.get("aggregates"):
-            csv_bytes = multi_seed_to_csv_bytes(multi_seed)
-            csv_name = "s5g_rms_multiseed_aggregates.csv"
-        st.download_button(
-            "Download CSV (history/comparison)",
-            data=csv_bytes,
-            file_name=csv_name,
-            mime="text/csv",
-            disabled=not bool(csv_bytes),
-            width="stretch",
-        )
+    # Machine-readable exports stay inside an expander.
+    with st.expander("Exports"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.download_button(
+                "Download report JSON",
+                data=report_to_json(report),
+                file_name="s5g_rms_report.json",
+                mime="application/json",
+                width="stretch",
+            )
+        with col2:
+            st.download_button(
+                "Download report Markdown",
+                data=report_to_markdown(report),
+                file_name="s5g_rms_report.md",
+                mime="text/markdown",
+                width="stretch",
+            )
+        with col3:
+            # CSV: history preferred; else comparison; else multi-seed aggregates
+            csv_bytes = b""
+            csv_name = "s5g_rms_export.csv"
+            if history_df is not None and not history_df.empty:
+                csv_bytes = history_to_csv_bytes(history_df)
+                csv_name = "s5g_rms_simulation_history.csv"
+            elif isinstance(comparison, dict) and comparison.get("results"):
+                csv_bytes = comparison_to_csv_bytes(comparison)
+                csv_name = "s5g_rms_strategy_comparison.csv"
+            elif isinstance(multi_seed, dict) and multi_seed.get("aggregates"):
+                csv_bytes = multi_seed_to_csv_bytes(multi_seed)
+                csv_name = "s5g_rms_multiseed_aggregates.csv"
+            st.download_button(
+                "Download CSV (history/comparison)",
+                data=csv_bytes,
+                file_name=csv_name,
+                mime="text/csv",
+                disabled=not bool(csv_bytes),
+                width="stretch",
+            )
 
-    # Extra CSVs when available
-    ex1, ex2 = st.columns(2)
-    with ex1:
-        if isinstance(comparison, dict) and comparison.get("results"):
-            st.download_button("Download strategy comparison CSV", data=comparison_to_csv_bytes(comparison),
-                               file_name="s5g_rms_strategy_comparison.csv", mime="text/csv")
-    with ex2:
-        if isinstance(multi_seed, dict) and multi_seed.get("aggregates"):
-            st.download_button("Download multi-seed aggregates CSV", data=multi_seed_to_csv_bytes(multi_seed),
-                               file_name="s5g_rms_multiseed_aggregates.csv", mime="text/csv")
+        # Extra CSVs when available
+        ex1, ex2 = st.columns(2)
+        with ex1:
+            if isinstance(comparison, dict) and comparison.get("results"):
+                st.download_button("Download strategy comparison CSV", data=comparison_to_csv_bytes(comparison),
+                                   file_name="s5g_rms_strategy_comparison.csv", mime="text/csv")
+        with ex2:
+            if isinstance(multi_seed, dict) and multi_seed.get("aggregates"):
+                st.download_button("Download multi-seed aggregates CSV", data=multi_seed_to_csv_bytes(multi_seed),
+                                   file_name="s5g_rms_multiseed_aggregates.csv", mime="text/csv")
 
     if agent_runs:
         st.caption("Agent summaries are labeled AI-generated explanation (not a network measurement). Numbers come from deterministic simulation outputs.")
 
     st.divider()
-    st.subheader("Import report JSON (strict validation)")
-    st.caption("Imported reports are shown as Imported and separated from locally generated results. Unknown keys/wrong schema/oversized/malformed JSON are rejected.")
-    up = st.file_uploader("Upload report JSON", type=["json"], accept_multiple_files=False)
-    if up is not None:
-        raw = up.read()
-        try:
-            imported = import_report_json(raw)
-            set_state("imported_report", imported)
-            st.success("Report imported (marked as Imported).")
-        except Exception as e:
-            report_internal("report import", e)
-            st.error("The report could not be imported. Check the file and try again.")
+    with st.expander("Import report JSON (strict validation)"):
+        st.caption("Imported reports are shown as Imported and separated from locally generated results. Unknown keys/wrong schema/oversized/malformed JSON are rejected.")
+        up = st.file_uploader("Upload report JSON", type=["json"], accept_multiple_files=False)
+        if up is not None:
+            raw = up.read()
+            try:
+                imported = import_report_json(raw)
+                set_state("imported_report", imported)
+                st.success("Report imported (marked as Imported).")
+            except Exception as e:
+                report_internal("report import", e)
+                st.error("The report could not be imported. Check the file and try again.")
 
     imported = get_state("imported_report")
     if isinstance(imported, dict):
         st.markdown("### Imported report (separate from local results)")
         st.warning("Imported report — not generated in this session.")
-        st.json({
-            "imported": imported.get("imported"),
-            "imported_at": imported.get("imported_at"),
-            "generated_at": imported.get("generated_at"),
-            "scenario_name": imported.get("scenario_name"),
-            "reproducibility": imported.get("reproducibility", {}),
-            "label": imported.get("label"),
-        })
+        imported_repro = imported.get("reproducibility") or {}
+        friendly_table(
+            [
+                ("Imported", imported.get("imported")),
+                ("Imported at", imported.get("imported_at") or "n/a"),
+                ("Generated at", imported.get("generated_at") or "n/a"),
+                ("Scenario", imported.get("scenario_name") or "n/a"),
+                ("Workspace", imported_repro.get("workspace_label") or "n/a"),
+                ("Label", imported.get("label") or "n/a"),
+            ],
+            left="Field",
+            right="Value",
+        )
         with st.expander("Imported report content"):
-            st.json(imported)
+            friendly_table(
+                [
+                    ("Report type", imported.get("report_type") or "n/a"),
+                    ("Sections", ", ".join(str(s) for s in (imported.get("sections") or []))),
+                    ("Imported at", imported.get("imported_at") or "n/a"),
+                    ("Scenario", imported.get("scenario_name") or "n/a"),
+                ],
+                left="Field",
+                right="Value",
+            )
+            st.caption("The imported JSON remains available in session state and in the report export flow.")
         if st.button("Clear imported report"):
             from src.core.state_manager import set_state as _set
             _set("imported_report", None)
