@@ -109,7 +109,19 @@ Tests added: `tests/test_user_facing_safety.py` (4), `tests/test_ai_access_gate.
 | Priority | Item | Effort |
 |---|---|---|
 | P0 | Done: internal strings, raw exceptions, misleading prediction label, AI access gate | done |
-| P1 | Reword ambiguous "real/measured" wording on pages 01/03/04/06/08/09; hide demo control in Real; friendly loading message for sample auto-load; cache sample load + heavy comparisons keyed by workspace/data SHA | 0.5-1 day |
+| P1 | Done: label sweep (pages 01/03/04/06/07/08/09 + wizard), friendly first-load/sample progress, SHA-keyed sample cache, comparison cache keyed by workspace/data SHA/params, AI gate backoff. Still open: hide demo control in Real AI Center (outside this session's scope). | done / 1 item open |
 | P1 | Add top-level error boundary; move pytest out of runtime requirements | 0.25 day |
 | P2 | Remove dead `not_implemented` and other unused functions; split >80-line render functions; add zip-ratio guard and CSV injection escaping; review `st.fragment(run_every)` cost | 1-2 days |
 | P2 | Add direct tests for the 179 untested-by-name functions; eliminate duplicated validation rendering | 1 day |
+
+## G. P1 fixes verified on `dev` (2026-12-18)
+
+Original audit measurements above are unchanged. New measurements below are local venv, `time.perf_counter`, same process/cache state noted explicitly.
+
+| Path | Before | After | Notes |
+|---|---:|---:|---|
+| Sample-load breakdown (median of 3) | verify SHA 2.1 ms, read 0.6 ms, recorded-series 29.3 ms, slice-to-cap 20.0 ms, map 4,942.1 ms, calibration 2.4 ms | mapping unchanged on a cache miss; cached repeat 5 ms end-to-end | SHA verification stays outside the cache (~2 ms) so tampering is still detected. Mapping is ~99% of cold cost. |
+| Bundled payload load (end-to-end) | 4,184 ms cold (audit's original 5-run median: 4,087 ms) | 5 ms warm repeat | `st.cache_data` keyed by verified sample SHA + seed + step cap. |
+| All-cells comparison (8 cells) | 10,547 ms in the audit's original configuration; 30,186 ms cold with the current 4-model/full-recorded-series check | 10 ms warm repeat, identical rows | `st.cache_data` keyed by `(workspace, data SHA, params)`. Selected-cell comparison remains the default; full run requires an explicit button. |
+
+Changes: 49 ambiguous Real-facing strings replaced with recorded-demand/modeled-output wording (`f75fa6e`); explicit progress for sample auto-load/wizard and a friendly first-load message plus caching (`4205069`); AI gate now combines constant-time compare with per-session failure/backoff state and never logs/echoes the code (`67f2750`). Tests: targeted 48 passed in 20.69 s; full suite **254 passed in 48.49 s** (baseline before P1: 248 passed in 130.12 s). No Groq key was read, printed, logged, or committed. Still manual/unverified: Real AI Center demo-control hiding and live Cloud/browser visual review.

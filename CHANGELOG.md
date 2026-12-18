@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-18 - P1 label honesty, caching, and AI gate hardening
+
+### Added
+- `src/services/prediction_comparison.py`: explicit `(workspace, data SHA, params)` `st.cache_data` keys for both selected-series and all-cells comparisons. The 8-cell run is behind a separate button with a spinner; the default comparison remains the selected cell.
+- `tests/test_real_label_honesty.py` (AST scan of display strings in `pages/` + `src/ui`), `tests/test_performance_caching.py` (same-input=>same-output cache tests and progress assertions), and two new AI gate tests (backoff + no logging).
+
+### Changed
+- Reworded 49 ambiguous labels across pages 01/03/04/06/07/08/09 and `src/ui/real_data_wizard.py`: recorded demand vs modeled latency/SLA/capacity; no behavior or numbers changed.
+- `src/data/bundled_sample.py`: mapped payload cached by the verified sample SHA; SHA verification stays outside the cache so a corrupt/changed file is still rejected. Spinner added to auto-load and the wizard's bundled-load button; `app.py` now shows a friendly first-load message.
+- `src/services/ai_access.py`: keeps `hmac.compare_digest`, adds a per-session failure counter (3 immediate typo-tolerant attempts, then 2/4/8...60 s backoff), clears counters on success/lock, and never echoes or logs the code. Page 07 shows a retry message instead of "incorrect" while backing off.
+
+### Performance (local venv, same inputs)
+- Sample-load breakdown before caching (median of 3): SHA verify 2.1 ms, read 0.6 ms, recorded-series build 29.3 ms, slice-to-cap 20.0 ms, `validate_and_map_upload` 4,942.1 ms, calibration 2.4 ms. Mapping dominates (~99%); SHA is negligible.
+- Bundled payload end-to-end: cold 4,184 ms before caching; warm 5 ms after caching (verification retained).
+- All-cells comparison: audit baseline 10,547 ms for its original configuration. With the current 4-model/full-recorded-series configuration used for the before/after check, cold 30,186 ms and warm repeat 10 ms; identical rows returned. No model, split, or metric behavior changed.
+
+### Verified
+- Targeted: 48 passed in 20.69 s; full suite: **254 passed in 48.49 s** (baseline before this work: 248 passed in 130.12 s). No Groq key was read, printed, logged, or committed.
+
+### Commits
+- `f75fa6e` (labels), `4205069` (caching/progress), `67f2750` (AI gate), plus the docs commit; all on `dev`, never `main`.
+
 ## 2026-12-17 - Audit and P0 product-safety fixes
 
 ### Added
