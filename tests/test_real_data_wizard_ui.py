@@ -119,32 +119,25 @@ def test_real_data_wizard_end_to_end_active_workspace_only(monkeypatch):
     btns[0].click().run()
     assert not at.exception
 
-    # quality report should show counts
-    json_vals = []
-    for j in getattr(at, "json", []):
-        try:
-            json_vals.append(j.value)
-        except Exception:
-            pass
+    # quality report should show curated, friendly-labeled counts (no raw JSON)
+    assert not getattr(at, "json", []), "quality report must not use st.json"
     found_quality = False
-    for v in json_vals:
-        obj = v
-        if isinstance(v, str):
-            try:
-                import json as _json
-                obj = _json.loads(v)
-            except Exception:
-                obj = None
-        if isinstance(obj, dict) and "duplicate_rows_aggregated" in obj:
-            found_quality = True
-            assert obj["duplicate_rows_aggregated"] >= 1
-            assert obj["outlier_rows_flagged"] >= 1
-            assert obj["missing_values_filled"] >= 1
-            assert "unavailable_rows_flagged" in obj
-            assert "duplicate_conflicts" in obj
-            assert "sha256" in obj
-            break
-    assert found_quality, f"quality report json not found; json widgets={json_vals}"
+    for table in getattr(at, "dataframe", []):
+        frame = getattr(table, "value", None)
+        if not hasattr(frame, "columns") or list(frame.columns) != ["Check", "Result"]:
+            continue
+        rows = dict(zip(frame["Check"].astype(str), frame["Result"]))
+        if "Duplicate rows aggregated" not in rows:
+            continue
+        found_quality = True
+        assert int(rows["Duplicate rows aggregated"]) >= 1
+        assert int(rows["Outlier rows flagged"]) >= 1
+        assert int(rows["Missing values filled"]) >= 1
+        assert "Unavailable rows flagged" in rows
+        assert "Duplicate conflicts" in rows
+        assert "SHA-256" in rows
+        break
+    assert found_quality, "Quality checks table not found"
 
     # activate
     act_btns = [b for b in at.button if "rdw_btn_activate" in str(getattr(b, "key", "")) or "Use as simulation traffic" in str(getattr(b, "label", ""))]
