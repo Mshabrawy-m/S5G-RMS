@@ -6,6 +6,7 @@ No secrets, no raw prompts, no internal paths in exports.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -29,6 +30,92 @@ def _collect_agent_runs() -> list:
     runs = get_state("agent_runs", []) or []
     # only include runs that look real
     return [r for r in runs if isinstance(r, dict) and r.get("run_id")]
+
+
+def _offline_result_number(value: object, suffix: str = "") -> str:
+    try:
+        return f"{float(value):.3f}{suffix}"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def _render_offline_evaluation_results() -> None:
+    """Read-only view of a precomputed offline optimizer evaluation, if bundled."""
+    path = Path(__file__).resolve().parents[1] / "docs" / "optimizer_results.json"
+    if not path.exists():
+        st.caption("No precomputed offline evaluation results are bundled with this run.")
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        report_internal("reports.offline_results_read", exc)
+        st.info("Precomputed offline results could not be read. Details were logged server-side.")
+        return
+    if not isinstance(data, dict) or not data.get("scenarios"):
+        st.info("Precomputed offline results are not available in a readable format.")
+        return
+
+    prov = data.get("provenance") if isinstance(data.get("provenance"), dict) else {}
+    split = prov.get("split") if isinstance(prov.get("split"), dict) else {}
+    friendly_table(
+        [
+            ("Status", str(data.get("status") or "n/a")),
+            ("Data descriptor DOI", str(prov.get("data_descriptor_doi") or "n/a")),
+            ("Zenodo record DOI", str(prov.get("zenodo_record_doi") or "n/a")),
+            ("Sample SHA-256", str(prov.get("sample_sha256") or "n/a")),
+            ("License", str(prov.get("license") or "n/a")),
+            ("Test window (recorded steps)", str(split.get("test_window_recorded_steps") or "n/a")),
+            ("Bootstrap resamples", str((data.get("protocol") or {}).get("bootstrap_resamples") or "n/a")),
+        ],
+        left="Field",
+        right="Value",
+    )
+
+    scenarios = data.get("scenarios") or []
+    main = next(
+        (s for s in scenarios if isinstance(s, dict) and s.get("name") == "target_0.75 / 50/20/30"),
+        scenarios[0] if scenarios else {},
+    )
+    paired = data.get("paired_differences") or []
+    rows = []
+    for item in paired:
+        if not isinstance(item, dict) or item.get("scenario") != main.get("name"):
+            continue
+        rows.append(
+            {
+                "Strategy": str(item.get("strategy") or ""),
+                "Metric": str(item.get("metric") or "").replace("_", " "),
+                "Δ vs Static": _offline_result_number(item.get("difference_vs_static")),
+                "95% CI low": _offline_result_number(item.get("ci95_low")),
+                "95% CI high": _offline_result_number(item.get("ci95_high")),
+            }
+        )
+    if rows:
+        st.caption(f"Paired differences on the main scenario ({main.get('name')}); strategy minus Static.")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    else:
+        st.caption("No paired differences are available for the main scenario.")
+
+    sensitivity = data.get("sensitivity") or {}
+    verdict_rows = []
+    for key in ("Optimized-reactive", "Optimized-predictive"):
+        info = sensitivity.get(key) if isinstance(sensitivity, dict) else None
+        if isinstance(info, dict):
+            verdict_rows.append(
+                {
+                    "Strategy": key,
+                    "Scenarios better on both": f"{info.get('scenarios_better_on_both', 'n/a')}/{info.get('total_scenarios', 'n/a')}",
+                    "Holds across grid": "yes" if info.get("holds_across_grid") else "no",
+                }
+            )
+    if verdict_rows:
+        st.caption("Sensitivity verdict across calibration and slice-split assumptions.")
+        st.dataframe(pd.DataFrame(verdict_rows), hide_index=True, width="stretch")
+
+    st.caption(
+        "Offline model study using recorded demand from one operator sample. This is not a live "
+        "network measurement; gains are relative to the simulator model, not field results."
+    )
 
 
 def render() -> None:
@@ -142,6 +229,9 @@ def render() -> None:
             right="Value",
         )
         st.caption("Download the JSON report below for the complete sanitized record.")
+
+    with st.expander("Offline evaluation results (precomputed, read-only)", expanded=False):
+        _render_offline_evaluation_results()
 
     # Machine-readable exports stay inside an expander.
     with st.expander("Exports"):

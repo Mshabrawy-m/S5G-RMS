@@ -162,3 +162,15 @@ The earlier 30.2 s check and this audit's original 10.5 s row are not identical 
 
 ### Verification
 Baseline was **254 passed in 47.37s** after the earlier flaky prediction smoke passed in isolation and did not recur. After UI/test changes: **257 passed in 45.98s**; `compileall` and `git diff --check` clean (CRLF warnings only). Code commits: `c0175b8` (UI), `1156952` (tests), plus docs. No Groq key was read, printed, logged, or committed.
+
+## I. End-to-end optimizer evaluation on recorded demand (2026-12-20)
+
+Scope: additive offline script only. The app's simulator, `evaluate_slice`, baselines and MILP optimizer were imported unchanged. Source is the SHA-256 verified bundled Zenodo 17815388 Dataset_01 NR sample (8 sectors); the full recorded series is used for forecasting, while the benchmark replays an identical held-out chronological tail for all five strategies.
+
+Provenance in `docs/optimizer_results.json`: descriptor DOI `10.1038/s41597-026-07723-0`, record DOI `10.5281/zenodo.17815388`, sample SHA-256 `bb672f7d09d2cda03b9af8e34fe0f9522ad796fc6aad0f2253f752fd871f8494`, Python 3.12.10, numpy 2.4.3, pandas 3.1.1, scipy 1.17.1, scikit-learn 1.9.0, streamlit 1.67.0.
+
+Protocol: 1,075 train steps and the last 192 holdout steps (recorded steps 1,152-1,343). Models are selected by validation within the train split only and refit on full train only; recursive forecasts append predictions, never test actuals. All paired differences are `strategy - Static` on the same day×sector clusters with a fixed seed and 400 bootstrap resamples.
+
+Result honesty: gains are relative to the modeled simulator response on one operator's recorded demand. No live network was contacted; these are not field measurements. Details and every scenario are in `docs/OPTIMIZER_RESULTS.md`.
+
+Verification for this phase: synthetic-fixture tests cover paired differences, bootstrap determinism and identical windows; the generated results schema is checked when present. Full suite after Phase 1: **261 passed in 47.51s** (baseline 257 passed in 63.49s). Outstanding P2 items from section F remain open: zip ratio/bomb guard, CSV export formula escaping, top-level error boundary, and Hypothesis/coverage hardening. A mapped-payload precompute remains proposal-only.

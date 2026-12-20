@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-20 - Offline optimizer evaluation on recorded demand
+
+### Added
+- `scripts/benchmark_optimizer_real.py`: additive, read-only benchmark over the SHA-verified bundled Zenodo sample (8 sectors, 192-step held-out tail in the main run). Uses the existing replay traffic source, simulator, `evaluate_slice`, baselines and MILP optimizer; no new network model and no app behavior change.
+- `docs/OPTIMIZER_RESULTS.md` and `docs/optimizer_results.json`: per-sector and mean KPIs (SLA violation, unserved Mbps/%, PRB utilization, Jain fairness, reconfiguration count, solver/infeasible status, runtime per decision), fixed-seed day×sector bootstrap CIs, paired `strategy - Static` differences, calibration/split sensitivity grid, no-calibration-beyond-unit-conversion case, and full provenance (both DOIs, sample SHA-256, split, seeds, library versions).
+- `tests/test_optimizer_benchmark_real.py`: synthetic-fixture checks for identical replay windows, paired differences, bootstrap determinism and generated-result schema.
+- A read-only `Offline evaluation results` expander in Reports that loads the JSON if present and shows curated tables plus attribution/caveats; no raw dict dumps.
+
+### Method notes
+- Optimized-predictive selects the best candidate by validation **inside the train split only**, fits on full train only, and uses recursive forecasts that append predictions rather than test actuals.
+- Sensitivity grid: calibration target peak utilization 0.6/0.75/0.9 and slice split 50/20/30, 70/10/20, 34/33/33, plus eta=1.0 no-calibration case.
+- Honesty: modeled network response on recorded demand from ONE operator sample; no live network; gains are relative to the model, not field results.
+
+### Verified
+- Benchmark completed all 10 scenarios in about 80 s with a 540 s cap; status `complete`, zero infeasible decisions.
+- Baseline `pytest -q`: 257 passed in 63.49s; after Phase 1: **261 passed in 47.51s**. No Groq key was read, printed, logged, or committed.
+
 ## 2026-12-18 - Readable UI, Real-control cleanup, 8-cell re-measurement
 
 ### Added
