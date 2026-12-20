@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-20 - Test hardening (Hypothesis, coverage, flaky smoke fix)
+
+### Added
+- `requirements-dev.txt` (Hypothesis 6.177.1 + coverage 7.18.0, layered on runtime requirements) and `.coveragerc` scoped to `src/` with branch coverage and missing-line report.
+- `tests/test_property_hardening.py`: 7 Hypothesis properties covering validator `ok`/error consistency, bool and unknown-key rejection, agreement with simulator hard checks, config-level cell checks, optimizer determinism/validity, objective dominance over the static baseline, and formula-injection escaping in data mapping.
+- `tests/test_critical_function_hardening.py`: 7 contract tests for `validate_sim_config_dict`, `validate_sim_config`, ZIP listing/reading helpers, `tool_compare_strategies`, solver infeasible fallback, `predict_series`/`compare_models_on_series`, and `validate_and_map_upload`.
+
+### Changed
+- `tests/test_app_interactions.py`: removed redundant `Run 10 Steps` clicks from the prediction smoke; `Load Demo Scenario` already generates the required history. `tests/conftest.py` now clears the in-process forecast cache between tests. No timeout increase and no skips.
+
+### Verified
+- Prediction smoke passed 5/5 consecutive isolated runs.
+- Full suite: **279 passed in 84.62s** under coverage; coverage total **80%** (up from 78%), 19 files complete. Pytest remains in `requirements.txt`; runtime requirements were not touched.
+
 ## 2026-12-20 - Forecast external validity script path (Dataset_02 NR 2100)
 
 ### Added

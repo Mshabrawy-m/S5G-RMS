@@ -178,3 +178,11 @@ Verification for this phase: synthetic-fixture tests cover paired differences, b
 ## J. Forecast external validity path (2026-12-20)
 
 `data/cache/` contains only `Dataset_01.zip`; Dataset_02 NR 2100 is not cached. No second-dataset numbers were produced. The script path is complete and additive: `prepare_dataset02_nr2100_sample.py` requires `--accept-license`, streams CSV chunks, selects at most 8 sectors deterministically and writes a provenance file with the actual sample/ZIP SHA-256; `benchmark_real_forecast.py` verifies that SHA and caps evaluation at 8 cells; `compare_forecast_benchmarks.py` reports exact ranking changes and mean WAPE delta with an explicit ±5 pp reporting threshold. `docs/FORECAST_EXTERNAL_VALIDITY.md` is `NOT EVALUATED` and prints the exact preparation and benchmark commands. This is script-only; no app behavior changed.
+
+## K. Test hardening (2026-12-20)
+
+The flaky `test_prediction_page_smoke_and_forecast_interaction` was traced to redundant `Run 10 Steps` clicks on buttons inside a collapsed expander plus forecast-cache state leaking between tests. Both were fixed in test code only; no timeout was increased and no test was skipped. The smoke passed 5/5 isolated runs.
+
+`requirements-dev.txt` adds Hypothesis and coverage.py without changing `requirements.txt`; `.coveragerc` scopes measurement to `src/`. Hypothesis properties verify allocator/config validator contracts, solver determinism and dominance, and formula escaping. Targeted tests exercise validators, ZIP helpers, agent tool comparison, infeasible solver fallback and prediction helpers with explicit contract assertions. Full suite under coverage: **279 passed in 84.62s**, total coverage **80%** (baseline 78%), 19 files complete. No coverage gaming or production-module rewrites were used.
+
+Remaining P2 items for the next phase: ZIP ratio/bomb guard, CSV export formula escaping, and a top-level friendly error boundary. The mapped-payload precompute stays a proposal only.

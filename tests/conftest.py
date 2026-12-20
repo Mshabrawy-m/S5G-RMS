@@ -32,6 +32,16 @@ def _isolate_test_env(monkeypatch, tmp_path):
     if hasattr(settings_mod.get_settings, "cache_clear"):
         settings_mod.get_settings.cache_clear()  # type: ignore[attr-defined]
 
+    # Clear the in-process forecast cache so AppTest order cannot change whether a
+    # prediction smoke test sees a warm result from an earlier test. This is test-only.
+    try:
+        import src.ml.traffic_predictor as traffic_predictor_mod
+
+        if hasattr(traffic_predictor_mod, "_FORECAST_CACHE"):
+            traffic_predictor_mod._FORECAST_CACHE.clear()
+    except Exception:
+        pass
+
     # Mask Streamlit secrets so local .streamlit/secrets.toml is never used in tests.
     try:
         import streamlit as st

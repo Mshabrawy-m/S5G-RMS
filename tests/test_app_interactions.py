@@ -86,16 +86,9 @@ def test_prediction_page_smoke_and_forecast_interaction():
     load_btn[0].click().run()
     assert not at.exception
 
-    # run enough steps for ML path (>=12). Run 10 twice.
-    run10 = [b for b in at.button if "Run 10 Steps" in (b.label or "")]
-    assert run10
-    run10[0].click().run()
-    assert not at.exception
-    run10 = [b for b in at.button if "Run 10 Steps" in (b.label or "")]
-    run10[0].click().run()
-    assert not at.exception
-
-    # run forecast
+    # Load Demo Scenario already generates >=12 steps, so the forecast controls are
+    # the stable post-condition. Re-clicking "Run 10 Steps" inside the now-collapsed
+    # history expander made this smoke test depend on widget-tree timing, not on ML.
     forecast_btn = [b for b in at.button if "Run Forecast" in (b.label or "")]
     assert forecast_btn
     forecast_btn[0].click().run()
