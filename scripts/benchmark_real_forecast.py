@@ -13,6 +13,10 @@ Usage:
 
 The output is read-only reference data for deployments without PyTorch; it makes no claim
 that deep learning is superior.
+
+Second dataset (script-only, after the user downloads and accepts CC BY 4.0):
+    python scripts/prepare_dataset02_nr2100_sample.py --accept-license
+    python scripts/benchmark_real_forecast.py --csv <sample.csv> --provenance <provenance.json> --accept-license --output docs/dataset02_results.json
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ import argparse
 import hashlib
 import json
 import sys
+from dataclasses import fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -34,10 +39,12 @@ if str(ROOT) not in sys.path:
 from src.config.settings import get_settings
 from src.data.bundled_sample import (
     BUNDLED_SAMPLE_REL,
+    DEFAULT_BUNDLED_MAPPING,
     build_recorded_series_from_sample,
     load_bundled_provenance,
     load_bundled_sample_payload,
 )
+from src.data.data_mapping import ColumnMapping
 from src.ml.traffic_predictor import compare_models_on_series
 
 DEFAULT_MODELS = [
@@ -70,6 +77,49 @@ def _range_or_none(values: List[float]) -> list[float] | None:
     return [min(finite), max(finite)] if finite else None
 
 
+def load_csv_with_provenance(
+    csv_path: str,
+    provenance_path: str,
+    *,
+    accept_license: bool = False,
+) -> tuple[pd.DataFrame, Dict[str, Any], str]:
+    """Load a second-dataset sample only with explicit license confirmation and SHA match."""
+    if not accept_license:
+        raise ValueError(
+            "Second-dataset evaluation requires --accept-license (CC BY 4.0 attribution/citation)."
+        )
+    path = Path(csv_path)
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"CSV not found: {path}")
+    data = path.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    prov_path = Path(provenance_path)
+    if not prov_path.is_absolute():
+        prov_path = ROOT / prov_path
+    prov = json.loads(prov_path.resolve().read_text(encoding="utf-8"))
+    expected = str(prov.get("sample_sha256") or "").strip()
+    if not expected or sha.lower() != expected.lower():
+        raise ValueError(
+            f"CSV SHA-256 does not match {prov_path.name} (expected {expected}, got {sha}). "
+            "Refusing to benchmark unverified data."
+        )
+    raw_mapping = dict(prov.get("mapping_defaults") or DEFAULT_BUNDLED_MAPPING.__dict__)
+    raw_mapping["timestamp_timezone"] = raw_mapping.pop("timezone", "UTC")
+    allowed = {f.name for f in fields(ColumnMapping)}
+    mapping = ColumnMapping(**{k: v for k, v in raw_mapping.items() if k in allowed})
+    recorded = build_recorded_series_from_sample(data, mapping=mapping)
+    prov["_verified_sample_sha256"] = sha
+    prov["_sample_path"] = str(path)
+    try:
+        source_rel = str(path.relative_to(ROOT)).replace("\\", "/")
+    except ValueError:
+        source_rel = str(path)
+    return recorded, prov, source_rel
+
+
 def build_benchmark(
     *,
     test_fraction: float = 0.20,
@@ -79,13 +129,20 @@ def build_benchmark(
     seed: int = 42,
     cell_ids: List[str] | None = None,
     csv_path: str | None = None,
+    provenance_path: str | None = None,
+    accept_license: bool = False,
+    max_cells: int = 8,
 ) -> Dict[str, Any]:
     """Run the app's comparison evaluator on each recorded cell and aggregate honestly.
 
     `--csv` must point at the committed bundled sample; its bytes are SHA-256 checked
     against SAMPLE_PROVENANCE.json before any numbers are computed.
     """
-    if csv_path:
+    if provenance_path:
+        recorded, prov, source_rel = load_csv_with_provenance(
+            csv_path or "", provenance_path, accept_license=accept_license
+        )
+    elif csv_path:
         path = Path(csv_path)
         if not path.is_absolute():
             path = ROOT / path
@@ -118,6 +175,7 @@ def build_benchmark(
     chosen_models = list(models or DEFAULT_MODELS)
     all_cells = sorted(recorded["cell_id"].astype(str).unique().tolist())
     cells = [c for c in all_cells if c in set(cell_ids)] if cell_ids else all_cells
+    cells = cells[: min(int(max_cells), 8)]
     if not cells:
         raise ValueError("No recorded cells selected for benchmark.")
 
@@ -187,12 +245,18 @@ def build_benchmark(
     except Exception:
         torch_ok = False
 
+    disclaimers = list(DISCLAIMERS)
+    if prov.get("dataset_name"):
+        disclaimers[0] = (
+            f"One operator and one recorded dataset ({prov['dataset_name']}); not a general performance claim."
+        )
     return {
         "schema_version": 1,
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": "scripts/benchmark_real_forecast.py",
         "dataset": {
-            "name": "Zenodo 17815388 Dataset_01 NR bundled sample (8 sectors, 14 days)",
+            "name": prov.get("dataset_name")
+            or "Zenodo 17815388 Dataset_01 NR bundled sample (8 sectors, 14 days)",
             "source_name": prov.get("source_name"),
             "csv_path": source_rel,
             "csv_sha256": prov.get("_verified_sample_sha256") or prov.get("sample_sha256"),
@@ -224,7 +288,7 @@ def build_benchmark(
         },
         "models": aggregated,
         "per_cell": per_cell,
-        "disclaimers": DISCLAIMERS,
+        "disclaimers": disclaimers,
     }
 
 
@@ -233,8 +297,17 @@ def main() -> None:
     parser.add_argument("--output", default=str(ROOT / "docs" / "results.json"))
     parser.add_argument(
         "--csv", default=None,
-        help="Path to the bundled sample CSV (SHA-256 verified against SAMPLE_PROVENANCE.json).",
+        help="Path to the sample CSV (SHA-256 verified against the selected provenance).",
     )
+    parser.add_argument(
+        "--provenance", default=None,
+        help="Optional provenance for a second dataset sample (e.g. Dataset_02 NR 2100).",
+    )
+    parser.add_argument(
+        "--accept-license", action="store_true",
+        help="Confirm CC BY 4.0 attribution/citation for a second-dataset sample.",
+    )
+    parser.add_argument("--max-cells", type=int, default=8, help="Hard cap on evaluated sectors (<=8).")
     parser.add_argument("--test-fraction", type=float, default=0.20)
     parser.add_argument("--models", nargs="*", default=None, choices=DEFAULT_MODELS)
     parser.add_argument("--max-seconds", type=float, default=8.0)
@@ -251,6 +324,9 @@ def main() -> None:
         seed=args.seed,
         cell_ids=args.cells,
         csv_path=args.csv,
+        provenance_path=args.provenance,
+        accept_license=args.accept_license,
+        max_cells=args.max_cells,
     )
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

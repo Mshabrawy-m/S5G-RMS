@@ -174,3 +174,7 @@ Protocol: 1,075 train steps and the last 192 holdout steps (recorded steps 1,152
 Result honesty: gains are relative to the modeled simulator response on one operator's recorded demand. No live network was contacted; these are not field measurements. Details and every scenario are in `docs/OPTIMIZER_RESULTS.md`.
 
 Verification for this phase: synthetic-fixture tests cover paired differences, bootstrap determinism and identical windows; the generated results schema is checked when present. Full suite after Phase 1: **261 passed in 47.51s** (baseline 257 passed in 63.49s). Outstanding P2 items from section F remain open: zip ratio/bomb guard, CSV export formula escaping, top-level error boundary, and Hypothesis/coverage hardening. A mapped-payload precompute remains proposal-only.
+
+## J. Forecast external validity path (2026-12-20)
+
+`data/cache/` contains only `Dataset_01.zip`; Dataset_02 NR 2100 is not cached. No second-dataset numbers were produced. The script path is complete and additive: `prepare_dataset02_nr2100_sample.py` requires `--accept-license`, streams CSV chunks, selects at most 8 sectors deterministically and writes a provenance file with the actual sample/ZIP SHA-256; `benchmark_real_forecast.py` verifies that SHA and caps evaluation at 8 cells; `compare_forecast_benchmarks.py` reports exact ranking changes and mean WAPE delta with an explicit ±5 pp reporting threshold. `docs/FORECAST_EXTERNAL_VALIDITY.md` is `NOT EVALUATED` and prints the exact preparation and benchmark commands. This is script-only; no app behavior changed.

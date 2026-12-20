@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-20 - Forecast external validity script path (Dataset_02 NR 2100)
+
+### Added
+- `scripts/prepare_dataset02_nr2100_sample.py`: CC BY 4.0 `--accept-license` gate, streamed two-pass sector ranking, deterministic contiguous window, hard 8-sector cap, and sample/provenance output with actual SHA-256. No automatic download; an uncached ZIP prints the exact `curl.exe` command.
+- `scripts/compare_forecast_benchmarks.py`: compares shared models by mean WAPE and reports exact ranking changes plus mean WAPE delta with a declared ±5 pp reporting convention (not a statistical test).
+- `tests/test_dataset02_forecast_path.py`: license/download-command gate, 8-sector cap, provenance SHA verification, and both not-evaluated and ranking/WAPE report paths.
+
+### Changed
+- `scripts/benchmark_real_forecast.py`: added `--provenance`, `--accept-license` and `--max-cells` (hard cap 8). Existing bundled `--csv` behavior is unchanged. A second-dataset sample is only benchmarked after explicit license confirmation and exact SHA match.
+
+### Status
+- `data/cache/Dataset_02.zip` is **not cached**, so `docs/FORECAST_EXTERNAL_VALIDITY.md` is `NOT EVALUATED` and shows the exact commands. No ranking or WAPE numbers were invented. App behavior unchanged; no Groq key was read, printed, logged, or committed.
+
 ## 2026-12-20 - Offline optimizer evaluation on recorded demand
 
 ### Added
