@@ -4,6 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from src.core.state_manager import init_state
+from src.ui.safe_messages import run_safely
 
 
 st.set_page_config(
@@ -65,4 +66,4 @@ pages = [
 
 with st.spinner("Preparing navigation..."):
     pg = st.navigation(pages)
-pg.run()
+run_safely("app.page_run", pg.run)

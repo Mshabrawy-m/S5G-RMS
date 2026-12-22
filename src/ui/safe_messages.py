@@ -27,3 +27,29 @@ def report_internal(context: str, detail: Union[BaseException, str]) -> None:
         _LOG.warning("%s: %s: %s", context, type(detail).__name__, _redact(str(detail)))
     else:
         _LOG.warning("%s: %s", context, _redact(detail))
+
+
+def _is_streamlit_control_flow(exc: BaseException) -> bool:
+    name = type(exc).__name__
+    if name in {"RerunException", "StopException", "SwitchPage"}:
+        return True
+    mod = type(exc).__module__ or ""
+    return mod.startswith("streamlit.runtime.scriptrunner")
+
+
+def run_safely(label: str, fn):
+    """Run a UI callback with a friendly boundary; never leak internals."""
+    try:
+        return fn()
+    except BaseException as exc:  # pragma: no cover - control-flow re-raise is trivial
+        if _is_streamlit_control_flow(exc):
+            raise
+        report_internal(label, exc)
+        try:
+            import streamlit as st
+
+            st.error("Something went wrong while loading this page. Please try again.")
+            st.caption("Details were logged server-side.")
+        except Exception:
+            pass
+        return None

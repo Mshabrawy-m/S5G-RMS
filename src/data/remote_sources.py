@@ -11,6 +11,7 @@ import hashlib
 import io
 import ipaddress
 import socket
+import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -24,6 +25,10 @@ MAX_SAMPLE_ROWS = 20000
 MAX_SAMPLE_CELLS = 10
 DEFAULT_TIMEOUT_SECONDS = 20
 ALLOWED_DOWNLOAD_DOMAINS = {"zenodo.org"}  # zenodo.org and *.zenodo.org allowed by _host_allowed()
+# ZIP hardening: a 12 MB compressed archive can still expand far beyond memory limits.
+MAX_ZIP_MEMBERS = 32
+MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 200
 
 
 @dataclass(frozen=True)
@@ -256,22 +261,58 @@ def fetch_remote_bytes(url: str, *, timeout_seconds: int = DEFAULT_TIMEOUT_SECON
     return data, meta
 
 
+def _is_unsafe_zip_name(name: str) -> bool:
+    n = str(name).replace("\\", "/")
+    if not n or n.startswith("/") or n.startswith("../") or "/../" in n or n.endswith("/.."):
+        return True
+    if ":" in n.split("/")[0]:
+        return True
+    return any(part in {"", ".", ".."} for part in n.split("/") if part == "..")
+
+
+def _validate_zip_archive(z: "zipfile.ZipFile") -> List[str]:
+    infos = [i for i in z.infolist() if not i.is_dir()]
+    if len(infos) > MAX_ZIP_MEMBERS:
+        raise RemoteSourceError(f"ZIP archive has too many files ({len(infos)}). Max allowed is {MAX_ZIP_MEMBERS}.")
+    total_uncompressed = 0
+    csv_members: List[str] = []
+    for info in infos:
+        name = info.filename
+        if _is_unsafe_zip_name(name):
+            raise RemoteSourceError("ZIP archive contains an unsafe file path and was rejected.")
+        size = int(getattr(info, "file_size", 0) or 0)
+        comp = int(getattr(info, "compress_size", 0) or 0)
+        if size < 0 or comp < 0:
+            raise RemoteSourceError("ZIP archive metadata is invalid and was rejected.")
+        if size > MAX_UNCOMPRESSED_BYTES:
+            raise RemoteSourceError("ZIP file is too large when uncompressed and was rejected.")
+        ratio = size / max(comp, 1)
+        if comp > 0 and ratio > MAX_COMPRESSION_RATIO:
+            raise RemoteSourceError("ZIP archive compression ratio is unsafe and was rejected.")
+        total_uncompressed += size
+        if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+            raise RemoteSourceError("ZIP archive expands beyond the safe size limit and was rejected.")
+        if name.lower().endswith(".csv"):
+            csv_members.append(name)
+    return csv_members
+
+
+def _select_zip_csv_member(z: "zipfile.ZipFile", inner_csv_hint: Optional[str]) -> str:
+    members = _validate_zip_archive(z)
+    if not members:
+        raise RemoteSourceError("ZIP archive contains no CSV files.")
+    if inner_csv_hint:
+        for name in members:
+            if name.endswith(inner_csv_hint) or inner_csv_hint in name:
+                return name
+    return members[0]
+
+
 def list_cells_from_zip_bytes(data: bytes, *, inner_csv_hint: Optional[str], cell_column: str, max_cells_scan: int = 500000) -> List[str]:
     """Return unique cell IDs from a zipped CSV (bounded scan)."""
-    import zipfile
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            members = [n for n in z.namelist() if n.lower().endswith('.csv')]
-            if not members:
-                raise RemoteSourceError("ZIP archive contains no CSV files.")
-            chosen = None
-            if inner_csv_hint:
-                for n in members:
-                    if n.endswith(inner_csv_hint) or inner_csv_hint in n:
-                        chosen = n
-                        break
-            if chosen is None:
-                chosen = members[0]
+            chosen = _select_zip_csv_member(z, inner_csv_hint)
             seen: List[str] = []
             total = 0
             with z.open(chosen) as f:
@@ -293,10 +334,11 @@ def list_cells_from_zip_bytes(data: bytes, *, inner_csv_hint: Optional[str], cel
 
 
 def list_zip_csv_members(data: bytes) -> List[str]:
-    import zipfile
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            return [n for n in z.namelist() if n.lower().endswith('.csv')]
+            return _validate_zip_archive(z)
+    except RemoteSourceError:
+        raise
     except Exception as e:
         raise RemoteSourceError(f"Could not read ZIP archive: {e}") from e
 
@@ -306,20 +348,9 @@ def _read_csv_from_zip_sample(data: bytes, *, inner_csv_hint: Optional[str], max
                               selected_cells: Optional[List[str]] = None,
                               time_start: Optional[str] = None,
                               time_end: Optional[str] = None) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-    import zipfile
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            members = [n for n in z.namelist() if n.lower().endswith('.csv')]
-            if not members:
-                raise RemoteSourceError("ZIP archive contains no CSV files.")
-            chosen = None
-            if inner_csv_hint:
-                for n in members:
-                    if n.endswith(inner_csv_hint) or inner_csv_hint in n:
-                        chosen = n
-                        break
-            if chosen is None:
-                chosen = members[0]
+            chosen = _select_zip_csv_member(z, inner_csv_hint)
             with z.open(chosen) as f:
                 # chunked read; keep only selected/first max_cells and bounded rows (deterministic)
                 kept_cells: List[str] = [str(c) for c in (selected_cells or []) if str(c).strip()][:max_cells]

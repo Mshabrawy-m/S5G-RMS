@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-22 - P2 security/robustness hardening
+
+### Added
+- ZIP archive guards in `src/data/remote_sources.py`: reject unsafe paths, excessive member counts, oversized uncompressed payloads, and unsafe compression ratios before reading CSV content.
+- Friendly top-level error boundary (`run_safely`) in `src/ui/safe_messages.py`, used by `app.py` to show a generic message while logging redacted server-side details.
+- `tests/test_p2_hardening.py` covering ZIP guard, CSV formula escaping, and error-boundary behavior.
+
+### Changed
+- `src/services/report_service.py` CSV exports now escape spreadsheet-formula-leading cells.
+
+### Measured
+- `compare_models_on_series` re-measured 3x in one process (8 cells, 4 classical models, full recorded series, 80/20, cache cleared each run): 30886.6 / 27156.0 / 28029.5 ms; median 28029.5 ms. No refactor implemented. Proposal only: precompute mapped payload keyed by sample SHA + provenance/settings hash, verify SHA/metadata at load, fall back to current mapping on mismatch.
+
 ## 2026-12-20 - Test hardening (Hypothesis, coverage, flaky smoke fix)
 
 ### Added

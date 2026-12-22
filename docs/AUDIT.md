@@ -185,4 +185,12 @@ The flaky `test_prediction_page_smoke_and_forecast_interaction` was traced to re
 
 `requirements-dev.txt` adds Hypothesis and coverage.py without changing `requirements.txt`; `.coveragerc` scopes measurement to `src/`. Hypothesis properties verify allocator/config validator contracts, solver determinism and dominance, and formula escaping. Targeted tests exercise validators, ZIP helpers, agent tool comparison, infeasible solver fallback and prediction helpers with explicit contract assertions. Full suite under coverage: **279 passed in 84.62s**, total coverage **80%** (baseline 78%), 19 files complete. No coverage gaming or production-module rewrites were used.
 
-Remaining P2 items for the next phase: ZIP ratio/bomb guard, CSV export formula escaping, and a top-level friendly error boundary. The mapped-payload precompute stays a proposal only.
+## L. P2 security/robustness (2026-12-22)
+
+- ZIP guard: `src/data/remote_sources.py` now validates ZIP members before reading (unsafe paths, >32 members, >64 MB declared uncompressed total/member, compression ratio >200). This is a guardrail for hostile archives; normal allowlisted samples remain readable.
+- CSV formula injection: `src/services/report_service.py` prefixes spreadsheet-formula-leading string cells (`=`, `+`, `-`, `@`, tab, CR) before CSV export.
+- Top-level error boundary: `src/ui/safe_messages.run_safely()` wraps `app.py` page execution, shows a generic user message, and logs redacted type/detail server-side only; Streamlit control-flow exceptions are re-raised.
+- `compare_models_on_series` re-measured 3x in one process (8 cells, last_value/moving_average/random_forest/hist_gradient_boosting, full recorded series, 80/20, forecast cache cleared each run): **30886.6 / 27156.0 / 28029.5 ms** (median **28029.5 ms**). Same order as the 2026-12-18 measurement; no refactor performed.
+- Proposal only (not implemented): precompute mapped payload keyed by sample SHA + provenance/settings hash, verify SHA/metadata at load, and fall back to current mapping on mismatch.
+
+Remaining P2 items: remove dead `not_implemented`/unused functions, move pytest out of runtime requirements, and split >80-line render functions. No Groq key was read, printed, logged, or committed.
