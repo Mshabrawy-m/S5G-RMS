@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-22 - Optimizer stress test (model-only, rescaled recorded demand)
+
+### Added
+- `scripts/benchmark_optimizer_real.py --stress` generates a labeled stress-test grid (separate outputs `docs/optimizer_stress_results.json` / `docs/OPTIMIZER_STRESS_RESULTS.md`): eta rescaled so recorded peak demand hits 0.9/1.0/1.2 of capacity (PRB=100) plus tighter PRB=50 at 1.0/1.2. Explicitly model stress on rescaled recorded demand, not measurements.
+- Paired differences vs Static and vs Equal with 95% bootstrap CIs (day×sector clusters) per stress scenario.
+- Low-load/weight-sensitivity diagnosis (no optimizer code change): peak-demand representative decision evaluated under balanced/latency-heavy/reconfig-heavy/fairness-heavy profiles; reports objective/alloc differences and binding.
+
+### Changed
+- `pages/09_Reports.py` offline evaluation expander shows stress summary and paired deltas vs Static and vs Equal with honest model-only wording and key finding.
+
+### Finding (honest)
+- Default real-data calibration remains near-idle (~3.1% PRB util); Static/Equal/Optimized equivalent within CIs, Rule-Based worse (unchanged real-data results).
+- Under stress (model-only rescaling) Static degrades (SLA ~0.17%→1.19%, unserved ~0.47%→2.55%); Equal stays much lower. Optimized is slightly better than Equal on some SLA/unserved deltas, but several 95% CIs cross 0; predictive can be marginally worse than Equal on unserved in some cases.
+- Diagnosis: at low load Equal is feasible and MILP gains are only small imbalance/reconfig terms; under peak-binding stress weights/objectives diverge. Honest claim: under low load simple equal split suffices; optimizer matters mainly under stress/overload (model-only, not field evidence).
+
 ## 2026-12-22 - P2 security/robustness hardening
 
 ### Added

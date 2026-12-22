@@ -193,4 +193,12 @@ The flaky `test_prediction_page_smoke_and_forecast_interaction` was traced to re
 - `compare_models_on_series` re-measured 3x in one process (8 cells, last_value/moving_average/random_forest/hist_gradient_boosting, full recorded series, 80/20, forecast cache cleared each run): **30886.6 / 27156.0 / 28029.5 ms** (median **28029.5 ms**). Same order as the 2026-12-18 measurement; no refactor performed.
 - Proposal only (not implemented): precompute mapped payload keyed by sample SHA + provenance/settings hash, verify SHA/metadata at load, and fall back to current mapping on mismatch.
 
+## M. Optimizer stress test (model-only, 2026-12-22)
+
+- Added `--stress` mode to `scripts/benchmark_optimizer_real.py` (separate outputs `docs/optimizer_stress_results.json` / `docs/OPTIMIZER_STRESS_RESULTS.md`; default real-data outputs unchanged).
+- Scenarios: recorded demand shape kept, eta rescaled so recorded peak demand hits 0.9/1.0/1.2 of capacity (PRB=100) and tighter PRB=50 at 1.0/1.2. Labeled as model stress on rescaled recorded demand, NOT measurements/observed congestion.
+- Paired differences reported vs Static and vs Equal (95% bootstrap day×sector CIs). Main real-data result unchanged: near-idle default (~3.1% util), Static/Equal/Optimized equivalent within CIs; Rule-Based worse.
+- Stress result (model-only): Static degrades as load rises (SLA ~0.17%→1.19%, unserved ~0.47%→2.55% across reported scenarios); Equal remains much lower. Optimized is slightly better than Equal on some SLA/unserved deltas but several 95% CIs cross 0; predictive can be marginally worse than Equal on unserved in some cases.
+- Diagnosis (no optimizer code change): peak-demand representative decision evaluated under balanced/latency-heavy/reconfig-heavy/fairness-heavy profiles. At low load Equal is feasible and MILP objective changes are mainly imbalance/reconfig terms; under peak-binding stress allocations/objectives diverge and weights are sensitive. Honest claim: under low load simple equal split suffices; optimizer matters mainly under stress/overload (model-only).
+
 Remaining P2 items: remove dead `not_implemented`/unused functions, move pytest out of runtime requirements, and split >80-line render functions. No Groq key was read, printed, logged, or committed.

@@ -117,6 +117,63 @@ def _render_offline_evaluation_results() -> None:
         "network measurement; gains are relative to the simulator model, not field results."
     )
 
+    # Stress-test results (separate, labeled, model-only)
+    stress_path = Path(__file__).resolve().parents[1] / "docs" / "optimizer_stress_results.json"
+    if stress_path.exists():
+        try:
+            stress = json.loads(stress_path.read_text(encoding="utf-8"))
+        except Exception:
+            stress = None
+        if isinstance(stress, dict) and stress.get("scenarios"):
+            st.markdown("**Stress-test (model-only, rescaled recorded demand)**")
+            st.caption(
+                "STRESS TEST: recorded demand shape is rescaled so peak demand hits the stated load ratio. "
+                "These are NOT field measurements, NOT observed congestion, and NOT real-network overload events. "
+                "Key finding: under low load a simple equal split suffices; optimizer value appears mainly under stress."
+            )
+            # scenario summary table
+            sum_rows = []
+            for sc in stress.get("scenarios", []):
+                for strat in ("Static", "Equal", "Optimized-reactive", "Optimized-predictive"):
+                    m = ((sc.get("strategies") or {}).get(strat) or {}).get("summary") or {}
+                    if not m:
+                        continue
+                    sum_rows.append({
+                        "Scenario": sc.get("name", ""),
+                        "Strategy": strat,
+                        "SLA viol. %": _offline_result_number(100.0 * float(m.get("sla_violation_rate", 0.0)), ""),
+                        "Unserved %": _offline_result_number(m.get("unserved_demand_pct"), ""),
+                        "PRB util %": _offline_result_number(m.get("prb_utilization_pct"), ""),
+                        "Reconfig/dec.": _offline_result_number(m.get("reconfig_per_decision"), ""),
+                    })
+            if sum_rows:
+                st.dataframe(pd.DataFrame(sum_rows), hide_index=True, width="stretch")
+
+            for ref_name, key in [("Static", "paired_differences_vs_static"), ("Equal", "paired_differences_vs_equal")]:
+                rows = []
+                for item in stress.get(key, []) or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("metric") not in {"sla_violation_rate", "unserved_demand_pct"}:
+                        continue
+                    metric = item.get("metric")
+                    factor = 100.0 if metric == "sla_violation_rate" else 1.0
+                    rows.append({
+                        "Scenario": str(item.get("scenario") or ""),
+                        "Strategy": str(item.get("strategy") or ""),
+                        "Metric": "SLA viol. (pp)" if metric == "sla_violation_rate" else "Unserved (pp)",
+                        "Delta vs " + ref_name: _offline_result_number(float(item.get("difference_vs_reference", 0.0)) * factor),
+                        "95% CI low": _offline_result_number(float(item.get("ci95_low", 0.0)) * factor),
+                        "95% CI high": _offline_result_number(float(item.get("ci95_high", 0.0)) * factor),
+                    })
+                if rows:
+                    st.caption(f"Stress paired differences vs {ref_name} (strategy - {ref_name}); negative = better for SLA/unserved.")
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+            diag = stress.get("diagnosis") or {}
+            if diag.get("finding"):
+                st.caption("Why low load looks equivalent / weight sensitivity: " + str(diag["finding"]))
+
 
 def render() -> None:
     init_state()
