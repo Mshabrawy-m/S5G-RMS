@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-22 - Optimizer honesty, new baselines, p99 calibration & SIMULATED benchmark
+
+### Added
+- `EXTENDED_STRATEGIES` for stress/simulated modes only: `Proportional-reactive` (integer PRBs proportional to current demand within min/max) and `Oracle-proportional` (true next-step demand; **upper-bound reference only, not deployable**). Default `STRATEGIES`, `docs/OPTIMIZER_RESULTS.md`, and `docs/optimizer_results.json` are unchanged.
+- Stress grid expanded from 5 to 8 scenarios: S1–S5 max-peak calibration unchanged; P1–P3 p99-of-train calibration (0.9/1.0/1.2 at PRB=100), with mean modeled PRB utilization per scenario (S1–S5: 3.72/4.12/4.94/4.12/4.92%; P1–P3: 15.19/16.61/19.30%). Heavy-tail explanation: train mean 0.89 Mbps, p99 6.34 Mbps, peak 28.17 Mbps; peak/mean = 31.70, p99/mean = 7.14, peak/p99 = 4.44.
+- `scripts/benchmark_optimizer_real.py --simulated` writing labeled `docs/optimizer_simulated_results.json` / `docs/OPTIMIZER_SIMULATED_RESULTS.md` (**SIMULATED, not real data**): 4 existing preset dynamics × 20 fixed seeds × 48 steps, 7 strategies, paired 95% CIs vs Static, Equal, and Proportional-reactive, plus "Where Optimized does NOT help". No optimizer/simulator code changed.
+
+### Changed
+- Corrected the unsupported stress-centric overclaim in `docs/OPTIMIZER_STRESS_RESULTS.md`, `pages/09_Reports.py` offline expander, and doc set. Supported statement: under stress, Equal and Optimized both beat Static with 95% CIs excluding 0; there is no stable difference between Optimized and Equal (most 95% CIs vs Equal cross 0), and Optimized-predictive is slightly worse than Equal on unserved in S3 (+0.049 pp, 95% CI [0.007, 0.082]).
+- Added structural limitation: the recorded dataset has no slice labels; the 50/20/30 split is an assumption, so slice demands are perfectly correlated and the recorded benchmark cannot show benefit from moving PRBs between slices. Slice-differentiated value must be studied on the labeled SIMULATED presets.
+- `pages/09_Reports.py` offline expander now renders curated tables for all 7 strategies, calibration + modeled mean PRB utilization, heavy-tail note, and the labeled SIMULATED results (no raw dict dumps).
+- Tests: 9 new benchmark helper/mode tests in `tests/test_optimizer_benchmark_real.py` and 2 Reports expander tests in `tests/test_reports_offline_expander.py`. Full suite: **294 passed in 54.05s** (baseline 283 passed).
+
+### Finding (honest)
+- In the SIMULATED presets, Optimized beats Static/Equal/Proportional-reactive on SLA/unserved in all 4 scenarios (e.g. unserved Δ vs Equal for Optimized-reactive: −15.26, −20.92, −18.02, −11.19 pp); "where Optimized does NOT help": none in these four preset metrics. This is modeled preset behavior, not real-network evidence. Oracle-proportional ≈ Proportional-reactive in recorded stress and slightly worse than Optimized in simulated presets.
+
 ## 2026-12-22 - Optimizer stress test (model-only, rescaled recorded demand)
 
 ### Added
@@ -13,7 +29,7 @@
 ### Finding (honest)
 - Default real-data calibration remains near-idle (~3.1% PRB util); Static/Equal/Optimized equivalent within CIs, Rule-Based worse (unchanged real-data results).
 - Under stress (model-only rescaling) Static degrades (SLA ~0.17%→1.19%, unserved ~0.47%→2.55%); Equal stays much lower. Optimized is slightly better than Equal on some SLA/unserved deltas, but several 95% CIs cross 0; predictive can be marginally worse than Equal on unserved in some cases.
-- Diagnosis: at low load Equal is feasible and MILP gains are only small imbalance/reconfig terms; under peak-binding stress weights/objectives diverge. Honest claim: under low load simple equal split suffices; optimizer matters mainly under stress/overload (model-only, not field evidence).
+- Diagnosis: at low load Equal is feasible and MILP gains are only small imbalance/reconfig terms; under peak-binding stress weights/objectives diverge. **Corrected in the entry above:** the earlier stress-centric claim was overclaimed; Equal and Optimized both beat Static under stress with no stable difference between them (and see the structural limitation of unlabeled slice demands).
 
 ## 2026-12-22 - P2 security/robustness hardening
 

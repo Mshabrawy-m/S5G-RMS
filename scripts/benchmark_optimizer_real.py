@@ -17,7 +17,7 @@ import platform
 import sys
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -47,7 +47,10 @@ from src.optimization.baseline_strategies import (  # noqa: E402
     rule_based_allocation,
     static_allocation,
 )
+from src.config.presets import scenario_c_urllc_protection  # noqa: E402
 from src.simulation.data_replay import DataReplayTrafficSource, ReplayPolicy  # noqa: E402
+from src.simulation.presets import embb_surge_config, hotspot_config, mixed_traffic_config  # noqa: E402
+from src.simulation.traffic_generator import TrafficGenerator  # noqa: E402
 from src.simulation.kpi_calculator import compute_kpis, jain_index  # noqa: E402
 from src.simulation.models import CellSpec, SimConfig, SliceSpec  # noqa: E402
 from src.simulation.simulator import Simulator, initial_allocation  # noqa: E402
@@ -67,6 +70,11 @@ STRATEGIES: Tuple[str, ...] = (
     "Rule-Based",
     "Optimized-reactive",
     "Optimized-predictive",
+)
+# Extended set for stress/simulated benchmarks; default real-data outputs stay unchanged.
+EXTENDED_STRATEGIES: Tuple[str, ...] = STRATEGIES + (
+    "Proportional-reactive",
+    "Oracle-proportional",
 )
 OPTIMIZED: Tuple[str, ...] = ("Optimized-reactive", "Optimized-predictive")
 DEFAULT_MODELS: Tuple[str, ...] = (
@@ -342,6 +350,74 @@ def paired_difference(
     return float(strategy_summary[metric]) - float(static_summary[metric])
 
 
+def proportional_allocation(
+    cfg: SimConfig,
+    demands_by_cell: Mapping[str, Mapping[str, float]],
+    *,
+    previous_allocations: Mapping[str, Mapping[str, int]] | None = None,
+) -> Dict[str, Dict[str, int]]:
+    """Allocate each cell's PRBs proportional to demand within [min_prb, max_prb].
+
+    Deterministic largest-remainder rounding; ties break by slice order. No optimizer
+    code is used or changed. Total PRB budget and per-slice min/max are respected.
+    """
+    out: Dict[str, Dict[str, int]] = {}
+    for cell in cfg.cells:
+        slices = list(cell.slices)
+        alloc = {sp.slice_type: int(sp.min_prb) for sp in slices}
+        remaining = max(0, int(cell.total_prb) - sum(alloc.values()))
+        room = {sp.slice_type: max(0, int(sp.max_prb) - int(alloc[sp.slice_type])) for sp in slices}
+        remaining = min(remaining, sum(room.values()))
+        dem = {
+            sp.slice_type: max(0.0, float(demands_by_cell.get(cell.cell_id, {}).get(sp.slice_type, 0.0)))
+            for sp in slices
+        }
+        total = sum(dem.values())
+        if remaining > 0 and total > EPS:
+            raw = {sp.slice_type: remaining * dem[sp.slice_type] / total for sp in slices}
+            for sp in slices:
+                st = sp.slice_type
+                give = min(room[st], int(raw[st]))
+                alloc[st] += give
+                room[st] -= give
+                remaining -= give
+            left = min(remaining, sum(room.values()))
+            if left > 0:
+                order = sorted(
+                    slices,
+                    key=lambda sp: (-(raw[sp.slice_type] - int(raw[sp.slice_type])), SLICE_TYPES.index(sp.slice_type)),
+                )
+                # Distribute remaining units under caps by largest remainder, then room.
+                while left > 0:
+                    progressed = False
+                    for sp in order:
+                        if left <= 0:
+                            break
+                        if room[sp.slice_type] > 0:
+                            alloc[sp.slice_type] += 1
+                            room[sp.slice_type] -= 1
+                            left -= 1
+                            progressed = True
+                    if not progressed:
+                        break
+        elif remaining > 0:
+            # Zero demand: equal deterministic spread of spare PRBs within caps.
+            while remaining > 0:
+                progressed = False
+                for sp in slices:
+                    if remaining <= 0:
+                        break
+                    if room[sp.slice_type] > 0:
+                        alloc[sp.slice_type] += 1
+                        room[sp.slice_type] -= 1
+                        remaining -= 1
+                        progressed = True
+                if not progressed:
+                    break
+        out[cell.cell_id] = alloc
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Strategy evaluation through the existing simulator/optimizer code
 # ---------------------------------------------------------------------------
@@ -353,10 +429,11 @@ def evaluate_one_strategy(
     policy: ReplayPolicy | None = None,
     demands_by_step: Sequence[Mapping[str, Mapping[str, float]]] | None = None,
     forecast_by_step: Sequence[Mapping[str, Mapping[str, float]]] | None = None,
+    oracle_by_step: Sequence[Mapping[str, Mapping[str, float]]] | None = None,
     steps_per_day: int = STEPS_PER_DAY,
 ) -> Dict[str, Any]:
     """Run one strategy over the same replay window and return summaries."""
-    if strategy not in STRATEGIES:
+    if strategy not in EXTENDED_STRATEGIES:
         raise ValueError(f"unknown strategy: {strategy}")
     source = DataReplayTrafficSource(cfg, replay_df, policy=policy or ReplayPolicy())
     sim = Simulator(cfg, traffic_source=source)
@@ -377,12 +454,22 @@ def evaluate_one_strategy(
         observed = demands_by_step[t]
         planned = forecast_by_step[t] if (strategy == "Optimized-predictive" and forecast_by_step) else observed
         started = time.perf_counter()
-        if strategy == "Static":
-            result = static_allocation(cfg, previous_allocations=prev, demands_by_cell=observed)
-        elif strategy == "Equal":
-            result = equal_allocation(cfg, previous_allocations=prev, demands_by_cell=observed)
-        elif strategy == "Rule-Based":
-            result = rule_based_allocation(cfg, previous_allocations=prev, demands_by_cell=observed)
+        if strategy in {"Static", "Equal", "Rule-Based", "Proportional-reactive", "Oracle-proportional"}:
+            if strategy == "Static":
+                alloc_map = static_allocation(cfg, previous_allocations=prev, demands_by_cell=observed).allocation_by_cell
+            elif strategy == "Equal":
+                alloc_map = equal_allocation(cfg, previous_allocations=prev, demands_by_cell=observed).allocation_by_cell
+            elif strategy == "Rule-Based":
+                alloc_map = rule_based_allocation(cfg, previous_allocations=prev, demands_by_cell=observed).allocation_by_cell
+            else:
+                # Oracle-proportional is an UPPER-BOUND reference only: it sees true next-step demand.
+                target_demands = (
+                    oracle_by_step[t + 1]
+                    if (strategy == "Oracle-proportional" and oracle_by_step and t + 1 < len(oracle_by_step))
+                    else observed
+                )
+                alloc_map = proportional_allocation(cfg, target_demands, previous_allocations=prev)
+            result = type("BenchmarkAllocation", (), {"allocation_by_cell": alloc_map, "solver_status": "baseline", "feasible": True})()
         else:
             result = optimize_allocation(
                 cfg,
@@ -898,18 +985,52 @@ def _md_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
 
 STRESS_HONESTY = (
     "STRESS TEST (model-only): scenarios use the same recorded demand shape but rescale modeled "
-    "capacity so recorded peak demand hits the stated load ratio. These are NOT field "
-    "measurements, NOT observed congestion, and NOT real-network overload events."
+    "capacity so recorded train peak demand (or p99 for the p99 variants) hits the stated load ratio. "
+    "These are NOT field measurements, NOT observed congestion, and NOT real-network overload events."
+)
+STRUCTURAL_LIMITATION = (
+    "STRUCTURAL LIMITATION: the recorded dataset has no slice labels; the 50/20/30 split is an "
+    "assumption, so the three slice demand series are perfectly correlated (fixed multiples of one "
+    "aggregate series). Consequently this recorded-demand benchmark cannot show benefit from moving "
+    "PRBs between slices; slice-differentiated value must be studied on the labeled SIMULATED presets."
+)
+SUPPORTED_STRESS_STATEMENT = (
+    "SUPPORTED RESULT: under stress, Equal and Optimized both beat Static with 95% CIs excluding 0; "
+    "there is no stable difference between Optimized and Equal (most 95% CIs vs Equal cross 0), and "
+    "Optimized-predictive is slightly worse than Equal on unserved in S3 (peak load 1.20 / PRB100). "
+    "Oracle-proportional is an upper-bound reference using true next-step demand, not a deployable baseline."
 )
 
 
-def _stress_eta(train_agg: pd.DataFrame, *, total_prb: int, load_ratio: float) -> float:
-    """Eta such that peak aggregate demand ~= load_ratio * capacity (total_prb*eta)."""
+def _stress_quantile(train_agg: pd.DataFrame, *, q: float) -> float:
+    """Quantile of per-(cell, step) aggregate train demand."""
     per = train_agg.groupby(["cell_id", "step"])["demand_mbps"].sum()
-    peak = float(per.max()) if not per.empty else 0.0
-    if peak <= 0 or total_prb <= 0 or load_ratio <= 0:
+    if per.empty:
+        raise ValueError("cannot compute stress quantile from empty train demand")
+    return float(np.quantile(per.to_numpy(dtype=float), float(q)))
+
+
+def _stress_eta(train_agg: pd.DataFrame, *, total_prb: int, load_ratio: float, quantile: float = 1.0) -> float:
+    """Eta such that the chosen demand quantile ~= load_ratio * capacity (total_prb*eta)."""
+    ref = _stress_quantile(train_agg, q=quantile)
+    if ref <= 0 or total_prb <= 0 or load_ratio <= 0:
         raise ValueError("cannot compute stress eta from empty/non-positive inputs")
-    return peak / (float(total_prb) * float(load_ratio))
+    return ref / (float(total_prb) * float(load_ratio))
+
+
+def _heavy_tail_stats(train_agg: pd.DataFrame) -> Dict[str, float]:
+    per = train_agg.groupby(["cell_id", "step"])["demand_mbps"].sum().to_numpy(dtype=float)
+    mean = float(per.mean()) if per.size else 0.0
+    peak = float(per.max()) if per.size else 0.0
+    p99 = float(np.quantile(per, 0.99)) if per.size else 0.0
+    return {
+        "mean_mbps": mean,
+        "p99_mbps": p99,
+        "peak_mbps": peak,
+        "peak_to_mean_ratio": (peak / mean) if mean > 0 else None,
+        "p99_to_mean_ratio": (p99 / mean) if mean > 0 else None,
+        "peak_to_p99_ratio": (peak / p99) if p99 > 0 else None,
+    }
 
 
 def _paired_rows_vs_ref(
@@ -1136,23 +1257,28 @@ def run_stress_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
         recorded, train_steps, chosen, len(test_steps), seed=int(args.seed)
     )
 
-    # (load_ratio, total_prb, split_label)
+    # (load_ratio, total_prb, split_label, quantile, label_tag)
+    # S1..S5 preserve the original max-peak calibration grid; P1..P3 add p99-of-train calibration.
     stress_specs = [
-        (0.90, 100, "50/20/30"),
-        (1.00, 100, "50/20/30"),
-        (1.20, 100, "50/20/30"),
-        (1.00, 50, "50/20/30"),   # tighter PRB budget variant
-        (1.20, 50, "50/20/30"),   # tighter PRB budget + overload
+        (0.90, 100, "50/20/30", 1.00, "S1"),
+        (1.00, 100, "50/20/30", 1.00, "S2"),
+        (1.20, 100, "50/20/30", 1.00, "S3"),
+        (1.00, 50, "50/20/30", 1.00, "S4"),
+        (1.20, 50, "50/20/30", 1.00, "S5"),
+        (0.90, 100, "50/20/30", 0.99, "P1"),
+        (1.00, 100, "50/20/30", 0.99, "P2"),
+        (1.20, 100, "50/20/30", 0.99, "P3"),
     ]
+    heavy_tail = _heavy_tail_stats(train_agg)
 
     scenarios: List[Dict[str, Any]] = []
     incomplete: str | None = None
-    for si, (load_ratio, total_prb, split_label) in enumerate(stress_specs):
+    for si, (load_ratio, total_prb, split_label, quantile, tag) in enumerate(stress_specs):
         if time.monotonic() - started > float(args.max_seconds):
             incomplete = f"stopped before stress scenario {si + 1}"
             break
         split = SPLIT_SCENARIOS[split_label]
-        eta = _stress_eta(train_agg, total_prb=total_prb, load_ratio=load_ratio)
+        eta = _stress_eta(train_agg, total_prb=total_prb, load_ratio=load_ratio, quantile=quantile)
         base_demand = train_agg.groupby("cell_id")["demand_mbps"].mean().to_dict()
         cfg = build_cfg(
             cell_ids,
@@ -1179,18 +1305,25 @@ def run_stress_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
         predicted_by_step = build_forecast_demand_by_step(
             forecasts, cell_ids, split, len(test_steps)
         )
-        name = f"stress load_ratio={load_ratio:.2f} / PRB={total_prb} / {split_label}"
+        cal_name = "max-peak" if quantile >= 1.0 else f"p{int(round(quantile * 100))}"
+        name = f"{tag} stress {cal_name} load_ratio={load_ratio:.2f} / PRB={total_prb} / {split_label}"
         scenario = {
             "name": name,
+            "tag": tag,
             "stress": True,
-            "load_ratio_peak_to_capacity": float(load_ratio),
+            "calibration_quantile": float(quantile),
+            "calibration_basis": cal_name,
+            "load_ratio_to_capacity": float(load_ratio),
+            "load_ratio_peak_to_capacity": float(load_ratio) if quantile >= 1.0 else None,
+            "load_ratio_p99_to_capacity": float(load_ratio) if quantile < 1.0 else None,
             "total_prb_per_cell": int(total_prb),
             "applied_eta_mbps_per_prb": float(eta),
+            "mean_prb_utilization_pct": None,
             "slice_split": split_label,
             "slice_split_weights": {st: float(w) for st, w in zip(SLICE_TYPES, split)},
             "strategies": {},
         }
-        for strategy in STRATEGIES:
+        for strategy in EXTENDED_STRATEGIES:
             run = evaluate_one_strategy(
                 cfg,
                 replay_df,
@@ -1198,11 +1331,15 @@ def run_stress_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
                 policy=payload.get("policy"),
                 demands_by_step=observed_by_step,
                 forecast_by_step=predicted_by_step,
+                oracle_by_step=observed_by_step,
             )
             seed_metric = int(args.seed) + 7000 + si * 100
             _add_ci(run["summary"], run["clusters"], seed_metric, int(args.bootstrap))
             run["summary"]["window_steps"] = run["history_steps"]
             scenario["strategies"][strategy] = run
+        scenario["mean_prb_utilization_pct"] = float(np.mean([
+            scenario["strategies"][s]["summary"]["prb_utilization_pct"] for s in EXTENDED_STRATEGIES
+        ]))
         scenarios.append(scenario)
         print(f"stress {si+1}/{len(stress_specs)} done: {name} ({time.monotonic()-started:.1f}s)")
 
@@ -1225,6 +1362,9 @@ def run_stress_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
         "status": "incomplete" if incomplete else "complete",
         "incomplete_reason": incomplete,
         "honesty": STRESS_HONESTY,
+        "structural_limitation": STRUCTURAL_LIMITATION,
+        "supported_statement": SUPPORTED_STRESS_STATEMENT,
+        "heavy_tail_train": heavy_tail,
         "provenance": {
             "data_descriptor_doi": prov.get("data_descriptor_doi"),
             "zenodo_record_doi": prov.get("zenodo_record_doi"),
@@ -1240,7 +1380,8 @@ def run_stress_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
             "bootstrap_resamples": int(args.bootstrap),
         },
         "protocol": {
-            "strategies": list(STRATEGIES),
+            "strategies": list(EXTENDED_STRATEGIES),
+            "oracle_note": "Oracle-proportional uses true next-step demand; upper-bound reference only, not deployable.",
             "selected_models": chosen,
             "model_selection_audit": selection_audit,
             "bootstrap_clusters": "day x sector (15-minute steps, 96 steps/day)",
@@ -1328,8 +1469,7 @@ def diagnose_low_load_and_weights(
         f"At low load (aggregate peak demand/capacity={low[0]['demand_to_capacity_ratio']:.3f}; per-cell peak is calibrated to 0.75 by construction) the Equal split is feasible with near-zero unserved/latency penalty; "
         "the MILP can only trade small imbalance/reconfig terms, so Equal and Optimized are effectively equivalent (and CIs cross 0 in the main results). "
         f"At stress (aggregate peak demand/capacity={stress[0]['demand_to_capacity_ratio']:.3f}; per-cell peak calibrated to 1.20) capacity becomes binding at peaks; the optimizer moves PRBs away from Equal on some slices and weight profiles produce different objectives ({stress_sensitive}), showing weight sensitivity when binding. "
-        "Scenario-level results show Static degrades under stress while Equal/Optimized remain close; Optimized is slightly better than Equal on some SLA/unserved deltas but several 95% CIs cross 0. "
-        "Honest claim: under low load a simple equal split suffices; optimizer matters mainly under stress/overload (model-only rescaled recorded demand, not a field measurement)."
+        + SUPPORTED_STRESS_STATEMENT + " " + STRUCTURAL_LIMITATION
     )
     return {
         "question": "Why Equal == Optimized at low load, and are weights sensitive?",
@@ -1347,9 +1487,44 @@ def write_stress_markdown(result: Mapping[str, Any], path: Path) -> None:
         "",
         "> " + result["honesty"],
         "",
+        "> " + result.get("structural_limitation", STRUCTURAL_LIMITATION),
+        "",
         "## Key finding",
         "",
         result["diagnosis"]["finding"],
+        "",
+        "## Calibration and heavy tail",
+        "",
+        "Max-peak calibration sets eta from the train peak; p99-of-train calibration sets eta from the "
+        "99th percentile of per-(cell, step) train aggregate demand so p99 hits the requested load ratio. "
+        "The recorded aggregate series is heavy-tailed:",
+    ]
+    ht = result.get("heavy_tail_train") or {}
+    if ht:
+        lines.append(
+            f"Train peak/mean = {_fmt(ht.get('peak_to_mean_ratio'), 2)}, "
+            f"p99/mean = {_fmt(ht.get('p99_to_mean_ratio'), 2)}, "
+            f"peak/p99 = {_fmt(ht.get('peak_to_p99_ratio'), 2)} "
+            f"(mean {_fmt(ht.get('mean_mbps'), 2)} Mbps, p99 {_fmt(ht.get('p99_mbps'), 2)} Mbps, "
+            f"peak {_fmt(ht.get('peak_mbps'), 2)} Mbps). "
+            "Because p99 < peak, p99 calibration produces a smaller eta (higher capacity) than max-peak "
+            "calibration at the same load ratio, so mean PRB utilization is higher under p99 calibration; "
+            "this is a modeled rescaling artifact, not measured congestion."
+        )
+    lines += [
+        "",
+        _md_table(
+            ["Scenario", "Basis", "Load ratio to capacity", "PRB/cell", "Eta (Mbps/PRB)", "Mean PRB util. %"],
+            [
+                [
+                    sc["name"], sc.get("calibration_basis", "max-peak"),
+                    _fmt(sc.get("load_ratio_to_capacity"), 2), sc.get("total_prb_per_cell"),
+                    _fmt(sc.get("applied_eta_mbps_per_prb"), 5),
+                    _fmt(sc.get("mean_prb_utilization_pct"), 2),
+                ]
+                for sc in result["scenarios"]
+            ],
+        ),
         "",
         "## Stress scenarios (paired differences)",
         "",
@@ -1395,6 +1570,270 @@ def write_stress_markdown(result: Mapping[str, Any], path: Path) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+SIMULATED_HONESTY = (
+    "SIMULATED WORKSPACE BENCHMARK (NOT REAL DATA): uses the app's existing simplified modeled "
+    "preset scenarios and deterministic TrafficGenerator/Simulator only. No recorded operator "
+    "demand, no field measurements, and no changes to the simulator."
+)
+SIMULATED_PRESETS: Tuple[Tuple[str, str, Any], ...] = (
+    ("SIM-mixed", "SIMULATED mixed traffic (periodic eMBB + constant URLLC + growth mMTC + URLLC event)", mixed_traffic_config),
+    ("SIM-eMBB-surge", "SIMULATED eMBB surge (cell C02 eMBB 2.5x event)", embb_surge_config),
+    ("SIM-hotspot", "SIMULATED cell hotspot (cell C03 all-slice 2.0x event)", hotspot_config),
+    ("SIM-URLLC-spikes", "SIMULATED URLLC protection / spikes (higher URLLC demand, priority 4.0, event)", scenario_c_urllc_protection),
+)
+
+
+def build_simulated_demand_frames(cfg: SimConfig) -> Tuple[pd.DataFrame, List[Dict[str, Dict[str, float]]]]:
+    """Generate event-free base demand rows and true demand including cfg.events.
+
+    DataReplayTrafficSource applies cfg.events on top of the base rows, matching the
+    preset TrafficGenerator exactly without double-applying events.
+    """
+    base_cfg = replace(cfg, events=())
+    gen = TrafficGenerator(base_cfg)
+    rows: List[Dict[str, Any]] = []
+    for t in range(int(cfg.steps)):
+        for ci, cell in enumerate(cfg.cells):
+            for si, sp in enumerate(cell.slices):
+                rows.append({
+                    "step": t, "cell_id": cell.cell_id, "slice_type": sp.slice_type,
+                    "demand_mbps": max(0.0, float(gen.demand(ci, si, t))),
+                })
+    base_df = pd.DataFrame(rows)
+    replay_source = DataReplayTrafficSource(cfg, base_df)
+    by_step = build_demand_by_step(
+        pd.DataFrame([
+            {
+                "step": t, "cell_id": cell.cell_id, "slice_type": sp.slice_type,
+                "demand_mbps": replay_source.demand(ci, si, t),
+            }
+            for t in range(int(cfg.steps))
+            for ci, cell in enumerate(cfg.cells)
+            for si, sp in enumerate(cell.slices)
+        ]),
+        [c.cell_id for c in cfg.cells],
+    )
+    return base_df, by_step
+
+
+def causal_naive_forecast_by_step(
+    true_by_step: Sequence[Mapping[str, Mapping[str, float]]]
+) -> List[Dict[str, Dict[str, float]]]:
+    """Causal one-step-lagged forecast for Optimized-predictive (no lookahead)."""
+    out: List[Dict[str, Dict[str, float]]] = []
+    for t in range(len(true_by_step)):
+        src = true_by_step[t - 1] if t > 0 else true_by_step[t]
+        out.append({cid: dict(vals) for cid, vals in src.items()})
+    return out
+
+
+def paired_rows_from_seed_runs(
+    scenario: Mapping[str, Any],
+    *,
+    reference: str,
+    seed: int,
+    n_boot: int,
+) -> List[Dict[str, Any]]:
+    """Paired differences (strategy - reference) across fixed seeds with 95% CI over seed diffs."""
+    rows: List[Dict[str, Any]] = []
+    ref_runs = scenario.get("seed_runs", {}).get(reference)
+    if not ref_runs:
+        return rows
+    for strategy, runs in scenario.get("seed_runs", {}).items():
+        if strategy == reference or not runs:
+            continue
+        for metric in METRICS:
+            diffs = [float(r[metric]) - float(ref[metric]) for r, ref in zip(runs, ref_runs)]
+            ci = bootstrap_mean_ci(diffs, seed=int(seed), n_boot=int(n_boot))
+            rows.append({
+                "scenario": scenario["name"],
+                "reference": reference,
+                "strategy": strategy,
+                "metric": metric,
+                "difference_vs_reference": float(np.mean(diffs)) if diffs else 0.0,
+                "ci95_low": ci[0],
+                "ci95_high": ci[1],
+                "n_seeds": len(diffs),
+            })
+    return rows
+
+
+def run_simulated_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
+    """Multi-seed benchmark on labeled SIMULATED preset scenarios (no real data)."""
+    started = time.monotonic()
+    n_seeds = max(20, int(args.simulated_seeds))
+    steps = max(8, int(args.simulated_steps))
+    base_seed = int(args.seed)
+    scenarios: List[Dict[str, Any]] = []
+    incomplete: str | None = None
+
+    for si, (tag, label, builder) in enumerate(SIMULATED_PRESETS):
+        if time.monotonic() - started > float(args.max_seconds):
+            incomplete = f"stopped before simulated scenario {si + 1}"
+            break
+        seed_runs: Dict[str, List[Dict[str, float]]] = {}
+        for k in range(n_seeds):
+            seed = base_seed + 10000 * si + k
+            cfg = builder(seed=seed, steps=steps)
+            replay_df, true_by_step = build_simulated_demand_frames(cfg)
+            predicted_by_step = causal_naive_forecast_by_step(true_by_step)
+            cell_ids = [c.cell_id for c in cfg.cells]
+            for strategy in EXTENDED_STRATEGIES:
+                run = evaluate_one_strategy(
+                    cfg, replay_df, strategy,
+                    demands_by_step=true_by_step,
+                    forecast_by_step=predicted_by_step,
+                    oracle_by_step=true_by_step,
+                )
+                seed_runs.setdefault(strategy, []).append(
+                    {m: float(run["summary"][m]) for m in METRICS}
+                )
+        means = {
+            strat: {m: float(np.mean([r[m] for r in runs])) for m in METRICS}
+            for strat, runs in seed_runs.items()
+        }
+        scenarios.append({
+            "name": label,
+            "tag": tag,
+            "simulated": True,
+            "preset_builder": builder.__name__,
+            "steps": steps,
+            "seeds": [base_seed + 10000 * si + k for k in range(n_seeds)],
+            "mean_prb_utilization_pct": float(np.mean([means[s]["prb_utilization_pct"] for s in EXTENDED_STRATEGIES])),
+            "strategies": {s: {"summary": means[s]} for s in EXTENDED_STRATEGIES},
+            "seed_runs": seed_runs,
+        })
+        print(f"simulated {si+1}/{len(SIMULATED_PRESETS)} done: {tag} ({time.monotonic()-started:.1f}s)")
+
+    paired_vs_static: List[Dict[str, Any]] = []
+    paired_vs_equal: List[Dict[str, Any]] = []
+    paired_vs_proportional: List[Dict[str, Any]] = []
+    for si, sc in enumerate(scenarios):
+        paired_vs_static += paired_rows_from_seed_runs(sc, reference="Static", seed=base_seed + 100 + si, n_boot=int(args.bootstrap))
+        paired_vs_equal += paired_rows_from_seed_runs(sc, reference="Equal", seed=base_seed + 200 + si, n_boot=int(args.bootstrap))
+        paired_vs_proportional += paired_rows_from_seed_runs(sc, reference="Proportional-reactive", seed=base_seed + 300 + si, n_boot=int(args.bootstrap))
+
+    no_help: List[Dict[str, Any]] = []
+    for ref_name, rows in [("Static", paired_vs_static), ("Equal", paired_vs_equal), ("Proportional-reactive", paired_vs_proportional)]:
+        for r in rows:
+            if r["strategy"] not in OPTIMIZED or r["metric"] not in {"sla_violation_rate", "unserved_demand_pct"}:
+                continue
+            if r["ci95_low"] <= 0 <= r["ci95_high"] or r["ci95_low"] > 0:
+                no_help.append({
+                    "scenario": r["scenario"], "reference": ref_name, "strategy": r["strategy"],
+                    "metric": r["metric"], "delta": r["difference_vs_reference"],
+                    "ci95_low": r["ci95_low"], "ci95_high": r["ci95_high"],
+                })
+
+    key_rows = []
+    for sc in scenarios:
+        for ref_name, rows in [("Static", paired_vs_static), ("Equal", paired_vs_equal), ("Proportional-reactive", paired_vs_proportional)]:
+            for strat in OPTIMIZED:
+                for metric in ("sla_violation_rate", "unserved_demand_pct"):
+                    hit = next((r for r in rows if r["scenario"] == sc["name"] and r["strategy"] == strat and r["metric"] == metric), None)
+                    if hit:
+                        key_rows.append(hit)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "status": "incomplete" if incomplete else "complete",
+        "incomplete_reason": incomplete,
+        "label": "SIMULATED (not real data)",
+        "honesty": SIMULATED_HONESTY,
+        "provenance": {
+            "data_kind": "simulated presets only (no recorded operator data)",
+            "preset_builders": [b.__name__ for _, _, b in SIMULATED_PRESETS],
+            "seeds_per_scenario": n_seeds,
+            "base_seed": base_seed,
+            "steps": steps,
+            "libraries": library_versions(),
+            "bootstrap_resamples": int(args.bootstrap),
+        },
+        "protocol": {
+            "strategies": list(EXTENDED_STRATEGIES),
+            "oracle_note": "Oracle-proportional uses true next-step demand; upper-bound reference only, not deployable.",
+            "predictive_note": "Optimized-predictive uses causal one-step-lagged simulated demand (no lookahead).",
+            "simulator_changed": False,
+            "paired_difference_definition": "strategy - reference on identical per-seed runs; 95% CI bootstrapped over paired seed diffs",
+        },
+        "scenarios": scenarios,
+        "key_paired_differences": key_rows,
+        "paired_differences_vs_static": paired_vs_static,
+        "paired_differences_vs_equal": paired_vs_equal,
+        "paired_differences_vs_proportional": paired_vs_proportional,
+        "where_optimized_does_not_help": no_help,
+    }
+
+
+def write_simulated_markdown(result: Mapping[str, Any], path: Path) -> None:
+    lines = [
+        "# Simulated-workspace optimizer benchmark (SIMULATED, not real data)",
+        "",
+        f"Generated: {result['generated_at_utc']} · status: **{result['status']}**",
+        "",
+        "> " + result["honesty"],
+        "",
+        "> Oracle-proportional uses true next-step demand (upper-bound reference only, not deployable).",
+        "",
+        "## Scenario means and mean PRB utilization",
+        "",
+        _md_table(
+            ["Scenario", "Seed count", "Steps", "Mean PRB util. %"],
+            [[sc["name"], len(sc["seeds"]), sc["steps"], _fmt(sc["mean_prb_utilization_pct"], 2)] for sc in result["scenarios"]],
+        ),
+        "",
+        _md_table(
+            ["Scenario", "Strategy", "SLA viol. %", "Unserved %", "PRB util. %", "Reconfig/dec."],
+            [
+                [sc["name"], s, _fmt(100.0 * sc["strategies"][s]["summary"]["sla_violation_rate"], 3),
+                 _fmt(sc["strategies"][s]["summary"]["unserved_demand_pct"], 3),
+                 _fmt(sc["strategies"][s]["summary"]["prb_utilization_pct"], 2),
+                 _fmt(sc["strategies"][s]["summary"]["reconfig_per_decision"], 3)]
+                for sc in result["scenarios"] for s in EXTENDED_STRATEGIES
+            ],
+        ),
+        "",
+        "## Paired differences (Optimized vs references, 95% CI over seeds)",
+        "",
+    ]
+    for ref_name, key in [("Static", "paired_differences_vs_static"), ("Equal", "paired_differences_vs_equal"), ("Proportional-reactive", "paired_differences_vs_proportional")]:
+        rows = []
+        for r in result.get(key, []):
+            if r["strategy"] not in OPTIMIZED or r["metric"] not in {"sla_violation_rate", "unserved_demand_pct"}:
+                continue
+            factor = 100.0 if r["metric"] == "sla_violation_rate" else 1.0
+            rows.append([
+                r["scenario"], r["strategy"], "SLA viol. (pp)" if factor == 100.0 else "Unserved (pp)",
+                _fmt(r["difference_vs_reference"] * factor, 3),
+                f"[{_fmt(r['ci95_low'] * factor, 3)}, {_fmt(r['ci95_high'] * factor, 3)}]",
+            ])
+        lines += [f"### vs {ref_name}", "", _md_table(["Scenario", "Strategy", "Metric", "Delta", "95% CI"], rows) if rows else "_No rows._", ""]
+
+    lines += ["## Where Optimized does NOT help", ""]
+    nh = result.get("where_optimized_does_not_help") or []
+    if nh:
+        lines.append(_md_table(
+            ["Scenario", "Reference", "Strategy", "Metric", "Delta", "95% CI"],
+            [[r["scenario"], r["reference"], r["strategy"], r["metric"],
+              _fmt((100.0 if r["metric"] == "sla_violation_rate" else 1.0) * r["delta"], 3),
+              f"[{(100.0 if r['metric'] == 'sla_violation_rate' else 1.0) * r['ci95_low']:.3f}, {(100.0 if r['metric'] == 'sla_violation_rate' else 1.0) * r['ci95_high']:.3f}]"]
+             for r in nh],
+        ))
+    else:
+        lines.append("_None with CI including/crossing 0 in reported key metrics._")
+    lines += ["", "## Provenance", "", _md_table(["Field", "Value"], [
+        ["Data kind", result["provenance"]["data_kind"]],
+        ["Preset builders", ", ".join(result["provenance"]["preset_builders"])],
+        ["Seeds per scenario", result["provenance"]["seeds_per_scenario"]],
+        ["Base seed", result["provenance"]["base_seed"]],
+        ["Steps", result["provenance"]["steps"]],
+        ["Bootstrap resamples", result["provenance"]["bootstrap_resamples"]],
+        ["Libraries", json.dumps(result["provenance"]["libraries"], sort_keys=True)],
+    ])]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output-json", type=Path, default=ROOT / "docs" / "optimizer_results.json")
@@ -1402,6 +1841,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--stress", action="store_true", help="Run labeled stress-test grid (separate outputs).")
     p.add_argument("--stress-output-json", type=Path, default=ROOT / "docs" / "optimizer_stress_results.json")
     p.add_argument("--stress-output-md", type=Path, default=ROOT / "docs" / "OPTIMIZER_STRESS_RESULTS.md")
+    p.add_argument("--simulated", action="store_true", help="Run labeled SIMULATED preset benchmark (separate outputs).")
+    p.add_argument("--simulated-output-json", type=Path, default=ROOT / "docs" / "optimizer_simulated_results.json")
+    p.add_argument("--simulated-output-md", type=Path, default=ROOT / "docs" / "OPTIMIZER_SIMULATED_RESULTS.md")
+    p.add_argument("--simulated-seeds", type=int, default=20)
+    p.add_argument("--simulated-steps", type=int, default=48)
     p.add_argument("--test-steps", type=int, default=192, help="last N holdout steps (cap 200)")
     p.add_argument("--test-fraction", type=float, default=0.20)
     p.add_argument("--bootstrap", type=int, default=400)
@@ -1418,6 +1862,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.test_steps = max(1, min(int(args.test_steps), 200))
     args.max_cells = max(2, min(int(args.max_cells), 8))
     args.bootstrap = max(50, min(int(args.bootstrap), 1000))
+    if args.simulated:
+        result = run_simulated_benchmark(args)
+        args.simulated_output_json.parent.mkdir(parents=True, exist_ok=True)
+        args.simulated_output_md.parent.mkdir(parents=True, exist_ok=True)
+        args.simulated_output_json.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_simulated_markdown(result, args.simulated_output_md)
+        print(
+            f"wrote {args.simulated_output_json.name} and {args.simulated_output_md.name}: "
+            f"{len(result['scenarios'])} SIMULATED scenarios, status={result['status']}"
+        )
+        return 0
     if args.stress:
         result = run_stress_benchmark(args)
         args.stress_output_json.parent.mkdir(parents=True, exist_ok=True)

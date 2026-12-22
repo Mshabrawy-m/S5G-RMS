@@ -1,12 +1,19 @@
 """Synthetic-fixture checks for the offline optimizer benchmark helpers."""
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
+
+from src.simulation.models import CellSpec, SimConfig, SliceSpec
+from src.simulation.presets import mixed_traffic_config
+from src.simulation.traffic_generator import TrafficGenerator
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "benchmark_optimizer_real.py"
@@ -100,3 +107,206 @@ def test_generated_optimizer_results_schema_if_present() -> None:
     assert data["paired_differences"]
     for row in data["paired_differences"]:
         assert set(("scenario", "strategy", "metric", "difference_vs_static", "ci95_low", "ci95_high")) <= set(row)
+
+
+# ---------------------------------------------------------------------------
+# Extended baselines, p99 calibration and SIMULATED mode
+# ---------------------------------------------------------------------------
+def _tiny_cfg(eta: float = 1.0, steps: int = 4, seed: int = 5) -> SimConfig:
+    slices = (
+        SliceSpec("eMBB", 1.0, eta, 5, 50, 2, 16, 10, 3.0, 1.0, 120),
+        SliceSpec("URLLC", 1.0, eta, 5, 40, 2, 10, 5, 0.3, 1.5, 40, "constant", {}),
+        SliceSpec("mMTC", 1.0, eta, 5, 30, 2, 10, 50, 0.5, 0.5, 800, "constant", {}),
+    )
+    return SimConfig(cells=(CellSpec("C01", 20, slices),), seed=seed, steps=steps)
+
+
+def _demands_frame(demands_by_step) -> pd.DataFrame:
+    return pd.DataFrame([
+        {"step": t, "cell_id": cid, "slice_type": st, "demand_mbps": float(val)}
+        for t, step_map in enumerate(demands_by_step)
+        for cid, slice_map in step_map.items()
+        for st, val in slice_map.items()
+    ])
+
+
+def test_extended_strategies_and_labels() -> None:
+    assert bench.STRATEGIES == ("Static", "Equal", "Rule-Based", "Optimized-reactive", "Optimized-predictive")
+    assert bench.EXTENDED_STRATEGIES[-2:] == ("Proportional-reactive", "Oracle-proportional")
+    assert "SIMULATED" in bench.SIMULATED_HONESTY and "NOT REAL DATA" in bench.SIMULATED_HONESTY
+    assert len(bench.SIMULATED_PRESETS) == 4
+    assert len({builder.__name__ for _, _, builder in bench.SIMULATED_PRESETS}) == 4
+    assert "no slice labels" in bench.STRUCTURAL_LIMITATION
+    assert "50/20/30" in bench.STRUCTURAL_LIMITATION
+    assert "no stable difference between Optimized and Equal" in bench.SUPPORTED_STRESS_STATEMENT
+    assert "optimizer value appears mainly under stress" not in bench.SUPPORTED_STRESS_STATEMENT
+
+
+def test_proportional_allocation_respects_constraints_and_is_proportional() -> None:
+    cfg = _tiny_cfg()
+    em = bench.proportional_allocation(cfg, {"C01": {"eMBB": 80.0, "URLLC": 10.0, "mMTC": 10.0}})
+    ur = bench.proportional_allocation(cfg, {"C01": {"eMBB": 10.0, "URLLC": 80.0, "mMTC": 10.0}})
+    zero = bench.proportional_allocation(cfg, {"C01": {"eMBB": 0.0, "URLLC": 0.0, "mMTC": 0.0}})
+    for alloc in (em, ur, zero):
+        assert sum(alloc["C01"].values()) == 20
+        assert all(isinstance(v, int) for v in alloc["C01"].values())
+        for sp in cfg.cells[0].slices:
+            assert sp.min_prb <= alloc["C01"][sp.slice_type] <= sp.max_prb
+    assert em["C01"]["eMBB"] > em["C01"]["URLLC"]
+    assert ur["C01"]["URLLC"] > ur["C01"]["eMBB"]
+    assert bench.proportional_allocation(cfg, {"C01": {"eMBB": 80.0, "URLLC": 10.0, "mMTC": 10.0}}) == em
+
+
+def test_oracle_proportional_uses_next_step_demand_and_falls_back_on_last_step() -> None:
+    cfg = _tiny_cfg(steps=3)
+    observed = [
+        {"C01": {"eMBB": 60.0, "URLLC": 2.0, "mMTC": 2.0}},
+        {"C01": {"eMBB": 2.0, "URLLC": 60.0, "mMTC": 2.0}},
+        {"C01": {"eMBB": 2.0, "URLLC": 2.0, "mMTC": 60.0}},
+    ]
+    replay = _demands_frame(observed)
+    oracle = bench.evaluate_one_strategy(cfg, replay, "Oracle-proportional", demands_by_step=observed, oracle_by_step=observed)
+    # At step t the oracle allocates for observed[t+1]; last step falls back to observed[t].
+    reactive_on_shifted = bench.evaluate_one_strategy(
+        cfg, replay, "Proportional-reactive",
+        demands_by_step=observed[1:] + [observed[-1]],
+    )
+    reactive_now = bench.evaluate_one_strategy(cfg, replay, "Proportional-reactive", demands_by_step=observed)
+    for metric in bench.METRICS:
+        assert oracle["summary"][metric] == pytest.approx(reactive_on_shifted["summary"][metric])
+    assert oracle["summary"]["unserved_demand_pct"] != pytest.approx(reactive_now["summary"]["unserved_demand_pct"])
+    assert oracle["summary"]["solver_status_counts"]["solver_status:baseline"] == 3
+
+
+def test_stress_p99_eta_and_heavy_tail_stats() -> None:
+    rows = []
+    for step in range(100):
+        demand = 1.0 if step < 98 else (10.0 if step == 98 else 100.0)
+        rows.append({"cell_id": "C01", "step": step, "demand_mbps": demand})
+    train_agg = pd.DataFrame(rows)
+    p99 = bench._stress_quantile(train_agg, q=0.99)
+    assert p99 == pytest.approx(10.9)
+    assert bench._heavy_tail_stats(train_agg)["peak_to_mean_ratio"] > 10.0
+    eta_peak = bench._stress_eta(train_agg, total_prb=100, load_ratio=1.0, quantile=1.0)
+    eta_p99 = bench._stress_eta(train_agg, total_prb=100, load_ratio=1.0, quantile=0.99)
+    assert eta_p99 < eta_peak
+    assert eta_p99 == pytest.approx(0.109)
+    with pytest.raises(ValueError):
+        bench._stress_eta(train_agg.iloc[0:0], total_prb=100, load_ratio=1.0)
+
+
+def test_simulated_demand_frames_apply_events_once_and_are_deterministic() -> None:
+    cfg = mixed_traffic_config(seed=101, steps=6)
+    base_a, true_a = bench.build_simulated_demand_frames(cfg)
+    base_b, true_b = bench.build_simulated_demand_frames(cfg)
+    pd.testing.assert_frame_equal(base_a, base_b)
+    assert true_a == true_b
+    gen = TrafficGenerator(cfg)
+    for t in range(cfg.steps):
+        for ci, cell in enumerate(cfg.cells):
+            for si, sp in enumerate(cell.slices):
+                assert true_a[t][cell.cell_id][sp.slice_type] == pytest.approx(
+                    float(gen.demand(ci, si, t))
+                )
+    # Base rows must contain event-free demand (otherwise events would be applied twice).
+    base_cfg = replace(cfg, events=())
+    base_gen = TrafficGenerator(base_cfg)
+    for t in range(cfg.steps):
+        for ci, cell in enumerate(cfg.cells):
+            for si, sp in enumerate(cell.slices):
+                val = base_a.loc[(base_a["step"] == t) & (base_a["cell_id"] == cell.cell_id)
+                                 & (base_a["slice_type"] == sp.slice_type), "demand_mbps"].iloc[0]
+                assert val == pytest.approx(float(base_gen.demand(ci, si, t)))
+
+
+def test_causal_naive_forecast_has_no_lookahead() -> None:
+    truth = [{"C01": {"eMBB": 1.0}}, {"C01": {"eMBB": 2.0}}, {"C01": {"eMBB": 9.0}}]
+    forecast = bench.causal_naive_forecast_by_step(truth)
+    assert [f["C01"]["eMBB"] for f in forecast] == [1.0, 1.0, 2.0]
+    assert forecast[0] is not truth[0]
+
+
+def test_paired_rows_from_seed_runs_ci_logic_and_determinism() -> None:
+    def _runs(sla: float, unserved: float, phase: float = 0.0):
+        return [{
+            "sla_violation_rate": sla - 0.001 * k + 0.0002 * float(np.sin(k + phase)),
+            "unserved_demand_mbps": unserved / 10.0,
+            "unserved_demand_pct": unserved - 0.01 * k,
+            "prb_utilization_pct": 50.0,
+            "jain_fairness": 0.9,
+            "reconfig_per_decision": 1.0,
+        } for k in range(20)]
+
+    scenario = {
+        "name": "SIM-fixture",
+        "seed_runs": {
+            "Static": _runs(0.20, 10.0),
+            "Optimized-reactive": _runs(0.05, 2.0, phase=1.3),
+        },
+    }
+    rows1 = bench.paired_rows_from_seed_runs(scenario, reference="Static", seed=7, n_boot=200)
+    rows2 = bench.paired_rows_from_seed_runs(scenario, reference="Static", seed=7, n_boot=200)
+    assert rows1 == rows2
+    assert len(rows1) == len(bench.METRICS)
+    sla = next(r for r in rows1 if r["metric"] == "sla_violation_rate")
+    assert sla["difference_vs_reference"] == pytest.approx(-0.15, abs=1e-3)
+    assert sla["ci95_low"] < sla["ci95_high"] < 0.0
+    assert sla["n_seeds"] == 20
+    assert sla["reference"] == "Static"
+    assert bench.paired_rows_from_seed_runs({"name": "empty"}, reference="Static", seed=7, n_boot=50) == []
+
+
+def test_simulated_mode_is_deterministic_and_labeled(monkeypatch, tmp_path) -> None:
+    def _tiny_builder(seed: int, steps: int) -> SimConfig:
+        return _tiny_cfg(eta=0.5, steps=steps, seed=seed)
+
+    monkeypatch.setattr(bench, "SIMULATED_PRESETS", (("SIM-tiny", "SIMULATED tiny fixture", _tiny_builder),))
+    args = argparse.Namespace(seed=42, simulated_seeds=20, simulated_steps=6, max_seconds=120, bootstrap=100)
+    r1 = bench.run_simulated_benchmark(args)
+    r2 = bench.run_simulated_benchmark(args)
+    assert r1["status"] == "complete"
+    assert r1["label"] == "SIMULATED (not real data)"
+    assert "NOT REAL DATA" in r1["honesty"]
+    assert len(r1["scenarios"][0]["seeds"]) == 20
+    assert set(r1["scenarios"][0]["strategies"]) == set(bench.EXTENDED_STRATEGIES)
+    expected_pairs = (len(bench.EXTENDED_STRATEGIES) - 1) * len(bench.METRICS)
+    assert len(r1["paired_differences_vs_static"]) == expected_pairs
+    assert len(r1["paired_differences_vs_equal"]) == expected_pairs
+    assert len(r1["paired_differences_vs_proportional"]) == expected_pairs
+    assert all(r["n_seeds"] == 20 for r in r1["paired_differences_vs_static"])
+    assert all(r["ci95_low"] <= r["ci95_high"] for r in r1["key_paired_differences"])
+    assert r1["scenarios"] == r2["scenarios"]
+    assert r1["paired_differences_vs_equal"] == r2["paired_differences_vs_equal"]
+    md = tmp_path / "sim.md"
+    bench.write_simulated_markdown(r1, md)
+    text = md.read_text(encoding="utf-8")
+    assert "SIMULATED, not real data" in text
+    assert "Oracle-proportional" in text
+    assert "Where Optimized does NOT help" in text
+    assert "95% CI" in text
+
+
+def test_generated_stress_and_simulated_outputs_are_labeled_and_complete() -> None:
+    stress_path = ROOT / "docs" / "optimizer_stress_results.json"
+    sim_path = ROOT / "docs" / "optimizer_simulated_results.json"
+    if not stress_path.exists() or not sim_path.exists():
+        pytest.skip("generated benchmark outputs are optional")
+    stress = json.loads(stress_path.read_text(encoding="utf-8"))
+    sim = json.loads(sim_path.read_text(encoding="utf-8"))
+    assert stress["status"] == "complete"
+    assert {sc["tag"] for sc in stress["scenarios"]} == {"S1", "S2", "S3", "S4", "S5", "P1", "P2", "P3"}
+    assert {sc["calibration_basis"] for sc in stress["scenarios"]} == {"max-peak", "p99"}
+    assert all(sc["mean_prb_utilization_pct"] is not None for sc in stress["scenarios"])
+    assert all(set(sc["strategies"]) == set(bench.EXTENDED_STRATEGIES) for sc in stress["scenarios"])
+    assert stress["heavy_tail_train"]["peak_to_mean_ratio"] > 1.0
+    assert stress["structural_limitation"] == bench.STRUCTURAL_LIMITATION
+    assert stress["supported_statement"] == bench.SUPPORTED_STRESS_STATEMENT
+    assert "optimizer value appears mainly under stress" not in stress["diagnosis"]["finding"]
+    assert sim["status"] == "complete"
+    assert sim["label"] == "SIMULATED (not real data)"
+    assert "NOT REAL DATA" in sim["honesty"]
+    assert len(sim["scenarios"]) == 4
+    assert all(len(sc["seeds"]) >= 20 for sc in sim["scenarios"])
+    assert "where_optimized_does_not_help" in sim
+    assert all(r["ci95_low"] <= r["ci95_high"] for r in sim["key_paired_differences"])
+    assert all(np.isfinite(r["difference_vs_reference"]) for r in sim["key_paired_differences"])
